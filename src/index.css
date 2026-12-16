@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-size: 16px;
+    overflow-x: clip;
+    color-scheme: dark;
+  }
+
+  body {
+    min-height: 100vh;
+    overflow-x: clip;
+    background-color: #080d17;
+    color: #f8fafc;
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+
+  button,
+  a,
+  input,
+  select {
+    font-size: inherit;
+  }
+}
+
+/* Warm porch-light ambient glow for winter-night atmosphere */
+.porch-ambient {
+  background-image:
+    radial-gradient(600px circle at 15% 0%, rgba(245, 158, 11, 0.12), transparent 55%),
+    radial-gradient(500px circle at 85% 15%, rgba(56, 189, 248, 0.08), transparent 55%);
+}
+
+/* Porch-light map marker pulse utility (used on map pages) */
+.porch-marker-glow {
+  border-radius: 9999px;
+  transition: transform 150ms ease;
+}
+
+/* Accessible focus ring */
+:focus-visible {
+  outline: 3px solid #fbbf24;
+  outline-offset: 2px;
+}

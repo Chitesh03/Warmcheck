@@ -1,0 +1,658 @@
+const STORAGE_KEYS = {
+  LOCATION: 'warmcheck_location_v1',
+  RESIDENTS: 'warmcheck_residents_v1',
+  SHELTERS: 'warmcheck_shelters_v1',
+  DEMO_ANCHOR: 'warmcheck_demo_anchor_v1',
+  CURRENT_RESIDENT_ID: 'warmcheck_current_resident_id_v1',
+};
+
+const CHECKIN_INTERVAL_HOURS = 6;
+const HOUR_MS = 60 * 60 * 1000;
+
+function hoursFromNow(hours) {
+  return new Date(Date.now() + hours * HOUR_MS).toISOString();
+}
+
+const NEIGHBORHOOD_OFFSETS = {
+  Downtown: { dLat: 0.004, dLng: -0.003 },
+  Northside: { dLat: 0.032, dLng: 0.008 },
+  Southside: { dLat: -0.034, dLng: -0.006 },
+  'West End': { dLat: 0.009, dLng: -0.038 },
+  Eastgate: { dLat: -0.007, dLng: 0.034 },
+  Riverfront: { dLat: 0.017, dLng: -0.019 },
+  Oakwood: { dLat: -0.022, dLng: -0.027 },
+  Midtown: { dLat: 0.012, dLng: 0.016 },
+  Hillcrest: { dLat: 0.026, dLng: -0.029 },
+  Parkview: { dLat: -0.015, dLng: 0.022 },
+  'Maple District': { dLat: -0.028, dLng: 0.014 },
+  'Harbor View': { dLat: 0.021, dLng: 0.031 },
+};
+
+export const LOCAL_AREAS = Object.keys(NEIGHBORHOOD_OFFSETS);
+
+function anchorKey(lat, lng) {
+  return `${Number(lat).toFixed(4)},${Number(lng).toFixed(4)}`;
+}
+
+function coordsForArea(centerLat, centerLng, areaName) {
+  const offset = NEIGHBORHOOD_OFFSETS[areaName] || { dLat: 0, dLng: 0 };
+  return {
+    lat: Number((centerLat + offset.dLat).toFixed(5)),
+    lng: Number((centerLng + offset.dLng).toFixed(5)),
+  };
+}
+
+function createDemoResidents(centerLat, centerLng) {
+  const templates = [
+    {
+      id: 'res-demo-1',
+      name: 'Martha Kowalski',
+      area: 'West End',
+      livesAlone: true,
+      hasHeating: false,
+      usesMedicalEquipment: true,
+      status: 'needs_help',
+      volunteerStatus: 'none',
+      lastCheckInAt: hoursFromNow(-7.5),
+      nextCheckInAt: hoursFromNow(-1.5),
+      notes: 'Space heater tripped breaker; uses oxygen concentrator.',
+    },
+    {
+      id: 'res-demo-2',
+      name: 'Arthur Washington',
+      area: 'Southside',
+      livesAlone: true,
+      hasHeating: false,
+      usesMedicalEquipment: false,
+      status: 'missed',
+      volunteerStatus: 'none',
+      lastCheckInAt: hoursFromNow(-9),
+      nextCheckInAt: hoursFromNow(-3),
+      notes: 'Furnace shut off overnight; did not respond to morning check-in.',
+    },
+    {
+      id: 'res-demo-3',
+      name: 'Elena Morales',
+      area: 'Oakwood',
+      livesAlone: false,
+      hasHeating: true,
+      usesMedicalEquipment: true,
+      status: 'needs_help',
+      volunteerStatus: 'contacted',
+      contactedAt: hoursFromNow(-0.4),
+      lastCheckInAt: hoursFromNow(-2),
+      nextCheckInAt: hoursFromNow(4),
+      notes: 'Requested backup battery check for CPAP machine.',
+    },
+    {
+      id: 'res-demo-4',
+      name: 'Samuel Okafor',
+      area: 'Northside',
+      livesAlone: true,
+      hasHeating: true,
+      usesMedicalEquipment: true,
+      status: 'missed',
+      volunteerStatus: 'none',
+      lastCheckInAt: hoursFromNow(-8),
+      nextCheckInAt: hoursFromNow(-2),
+      notes: 'Usually checks in promptly at 8:00 AM.',
+    },
+    {
+      id: 'res-demo-5',
+      name: 'Dorothy Chen',
+      area: 'Downtown',
+      livesAlone: true,
+      hasHeating: false,
+      usesMedicalEquipment: false,
+      status: 'due',
+      volunteerStatus: 'none',
+      lastCheckInAt: hoursFromNow(-5.7),
+      nextCheckInAt: hoursFromNow(0.3),
+      notes: 'Radiator lukewarm on third floor; check-in due shortly.',
+    },
+    {
+      id: 'res-demo-6',
+      name: 'Harold Jenkins',
+      area: 'Maple District',
+      livesAlone: true,
+      hasHeating: true,
+      usesMedicalEquipment: true,
+      status: 'due',
+      volunteerStatus: 'none',
+      lastCheckInAt: hoursFromNow(-5.5),
+      nextCheckInAt: hoursFromNow(0.5),
+      notes: 'Uses powered nebulizer; reminder pending.',
+    },
+    {
+      id: 'res-demo-7',
+      name: 'Beatrice Nowak',
+      area: 'Riverfront',
+      livesAlone: true,
+      hasHeating: true,
+      usesMedicalEquipment: false,
+      status: 'due',
+      volunteerStatus: 'none',
+      lastCheckInAt: hoursFromNow(-5.2),
+      nextCheckInAt: hoursFromNow(0.8),
+      notes: 'Check-in window closes within the hour.',
+    },
+    {
+      id: 'res-demo-8',
+      name: 'Raymond Alvarez',
+      area: 'Hillcrest',
+      livesAlone: false,
+      hasHeating: false,
+      usesMedicalEquipment: false,
+      status: 'safe',
+      volunteerStatus: 'none',
+      lastCheckInAt: hoursFromNow(-1.5),
+      nextCheckInAt: hoursFromNow(4.5),
+      notes: 'Staying with niece while boiler awaits repair.',
+    },
+    {
+      id: 'res-demo-9',
+      name: 'Clara Lindqvist',
+      area: 'Harbor View',
+      livesAlone: true,
+      hasHeating: true,
+      usesMedicalEquipment: false,
+      status: 'safe',
+      volunteerStatus: 'none',
+      lastCheckInAt: hoursFromNow(-1),
+      nextCheckInAt: hoursFromNow(5),
+      notes: 'Heat steady indoors; stocked on groceries.',
+    },
+    {
+      id: 'res-demo-10',
+      name: 'Walter Brooks',
+      area: 'Eastgate',
+      livesAlone: false,
+      hasHeating: true,
+      usesMedicalEquipment: true,
+      status: 'safe',
+      volunteerStatus: 'resolved',
+      resolvedAt: hoursFromNow(-2),
+      lastCheckInAt: hoursFromNow(-2),
+      nextCheckInAt: hoursFromNow(4),
+      notes: 'Neighbor confirmed backup battery charged.',
+    },
+    {
+      id: 'res-demo-11',
+      name: 'Nadia Hassan',
+      area: 'Midtown',
+      livesAlone: true,
+      hasHeating: true,
+      usesMedicalEquipment: false,
+      status: 'safe',
+      volunteerStatus: 'none',
+      lastCheckInAt: hoursFromNow(-0.8),
+      nextCheckInAt: hoursFromNow(5.2),
+      notes: 'Checked in warm and comfortable.',
+    },
+    {
+      id: 'res-demo-12',
+      name: 'George Takahashi',
+      area: 'Parkview',
+      livesAlone: false,
+      hasHeating: true,
+      usesMedicalEquipment: false,
+      status: 'safe',
+      volunteerStatus: 'none',
+      lastCheckInAt: hoursFromNow(-2.5),
+      nextCheckInAt: hoursFromNow(3.5),
+      notes: 'Checked in with spouse.',
+    },
+  ];
+
+  return templates.map((item) => {
+    const coords = coordsForArea(centerLat, centerLng, item.area);
+    return {
+      ...item,
+      lat: coords.lat,
+      lng: coords.lng,
+      isDemo: true,
+    };
+  });
+}
+
+function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') {
+  const shelterTemplates = [
+    {
+      id: 'shelter-demo-1',
+      name: 'Central Warming Center',
+      area: 'Downtown',
+      street: '240 Main St',
+      dLat: 0.006,
+      dLng: 0.005,
+      hours: 'Open 24 hours during Cold Alerts',
+      capacityText: '42 of 60 cots available',
+      phone: '(555) 014-1200',
+      amenities: ['Backup generator', 'Wheelchair accessible', 'Hot soup & tea', 'Medical charging'],
+    },
+    {
+      id: 'shelter-demo-2',
+      name: 'Hillcrest Community Refuge',
+      area: 'Hillcrest',
+      street: '1120 Oak Ave',
+      dLat: 0.024,
+      dLng: -0.021,
+      hours: 'Open 24 hours during Cold Alerts',
+      capacityText: '18 of 35 cots available',
+      phone: '(555) 018-4410',
+      amenities: ['Backup generator', 'Wheelchair accessible', 'Blankets & warm coats', 'Pet-friendly area'],
+    },
+    {
+      id: 'shelter-demo-3',
+      name: 'Northside Lakeview Haven',
+      area: 'Northside',
+      street: '890 Cedar Blvd',
+      dLat: 0.031,
+      dLng: 0.015,
+      hours: '6:00 PM – 10:00 AM & Cold Snap Days',
+      capacityText: '24 of 45 cots available',
+      phone: '(555) 016-2890',
+      amenities: ['Wheelchair accessible', 'Hot meals', 'Medical charging', 'Quiet senior room'],
+    },
+    {
+      id: 'shelter-demo-4',
+      name: 'Southside Hearth Center',
+      area: 'Southside',
+      street: '610 Elm St',
+      dLat: -0.029,
+      dLng: -0.011,
+      hours: 'Open 24 hours during Cold Alerts',
+      capacityText: '29 of 50 cots available',
+      phone: '(555) 019-9300',
+      amenities: ['Backup generator', 'Hot breakfast & dinner', 'Medical charging', 'Volunteer shuttle'],
+    },
+  ];
+
+  return shelterTemplates.map((item) => ({
+    id: item.id,
+    name: item.name,
+    area: item.area,
+    address: `${item.street}, ${locationLabel}`,
+    lat: Number((centerLat + item.dLat).toFixed(5)),
+    lng: Number((centerLng + item.dLng).toFixed(5)),
+    hours: item.hours,
+    capacityText: item.capacityText,
+    phone: item.phone,
+    amenities: item.amenities,
+    isDemo: true,
+  }));
+}
+
+function readStorage(key) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key, value) {
+  window.localStorage.setItem(key, JSON.stringify(value));
+}
+
+function clearLocationStorage() {
+  window.localStorage.removeItem(STORAGE_KEYS.LOCATION);
+  window.localStorage.removeItem(STORAGE_KEYS.DEMO_ANCHOR);
+  window.localStorage.removeItem(STORAGE_KEYS.RESIDENTS);
+  window.localStorage.removeItem(STORAGE_KEYS.SHELTERS);
+  window.localStorage.removeItem(STORAGE_KEYS.CURRENT_RESIDENT_ID);
+}
+
+function getActiveAnchor() {
+  const saved = readStorage(STORAGE_KEYS.LOCATION);
+  if (!saved) {
+    return null;
+  }
+
+  if (
+    saved.countryCode !== 'US' ||
+    typeof saved.lat !== 'number' ||
+    typeof saved.lng !== 'number'
+  ) {
+    clearLocationStorage();
+    return null;
+  }
+
+  return saved;
+}
+
+function seedDemoForLocation(location) {
+  const key = anchorKey(location.lat, location.lng);
+  const label = location.shortName || location.displayName || 'Your location';
+  const freshResidents = createDemoResidents(location.lat, location.lng);
+  const freshShelters = createDemoShelters(location.lat, location.lng, label);
+
+  const existingResidents = readStorage(STORAGE_KEYS.RESIDENTS);
+  const userResidents = Array.isArray(existingResidents)
+    ? existingResidents
+        .filter((r) => !r.isDemo)
+        .map((r) => {
+          const coords = coordsForArea(location.lat, location.lng, r.area);
+          return { ...r, lat: coords.lat, lng: coords.lng };
+        })
+    : [];
+
+  const mergedResidents = [...userResidents, ...freshResidents];
+  writeStorage(STORAGE_KEYS.RESIDENTS, mergedResidents);
+  writeStorage(STORAGE_KEYS.SHELTERS, freshShelters);
+  writeStorage(STORAGE_KEYS.DEMO_ANCHOR, key);
+
+  return { residents: mergedResidents, shelters: freshShelters };
+}
+
+function ensureInitialized() {
+  const activeLoc = getActiveAnchor();
+  if (!activeLoc) {
+    return { residents: [], shelters: [] };
+  }
+
+  const expectedKey = anchorKey(activeLoc.lat, activeLoc.lng);
+  const storedAnchor = readStorage(STORAGE_KEYS.DEMO_ANCHOR);
+  let residents = readStorage(STORAGE_KEYS.RESIDENTS);
+  let shelters = readStorage(STORAGE_KEYS.SHELTERS);
+
+  if (
+    storedAnchor !== expectedKey ||
+    !Array.isArray(residents) ||
+    residents.length === 0 ||
+    !Array.isArray(shelters) ||
+    shelters.length === 0
+  ) {
+    return seedDemoForLocation(activeLoc);
+  }
+
+  return { residents, shelters };
+}
+
+export async function getSavedLocation() {
+  return getActiveAnchor();
+}
+
+export async function saveLocation(location) {
+  if (location.countryCode !== 'US') {
+    throw new Error('WarmCheck only works in the United States.');
+  }
+
+  const normalized = {
+    lat: Number(location.lat),
+    lng: Number(location.lng),
+    shortName: location.shortName || location.name || 'Your location',
+    displayName: location.displayName || location.shortName || location.name || 'Your location',
+    state: location.state || location.admin1 || '',
+    countryCode: 'US',
+    source: location.source || 'search',
+    savedAt: new Date().toISOString(),
+  };
+
+  const previous = getActiveAnchor();
+  const changedCoords =
+    !previous || anchorKey(previous.lat, previous.lng) !== anchorKey(normalized.lat, normalized.lng);
+
+  writeStorage(STORAGE_KEYS.LOCATION, normalized);
+
+  if (changedCoords) {
+    seedDemoForLocation(normalized);
+  }
+
+  return normalized;
+}
+
+export async function clearSavedLocation() {
+  window.localStorage.removeItem(STORAGE_KEYS.LOCATION);
+}
+
+export function calculatePriority(resident) {
+  const reasons = [];
+  let score = 0;
+
+  if (resident.status === 'needs_help') {
+    score += 5;
+    reasons.push({ key: 'needs_help', label: 'Needs help', points: 5 });
+  }
+  if (!resident.hasHeating) {
+    score += 3;
+    reasons.push({ key: 'no_heating', label: 'No heating', points: 3 });
+  }
+  if (resident.usesMedicalEquipment) {
+    score += 3;
+    reasons.push({ key: 'medical_equipment', label: 'Medical equipment', points: 3 });
+  }
+  if (resident.status === 'missed') {
+    score += 2;
+    reasons.push({ key: 'missed_checkin', label: 'Missed check-in', points: 2 });
+  }
+  if (resident.livesAlone) {
+    score += 1;
+    reasons.push({ key: 'lives_alone', label: 'Lives alone', points: 1 });
+  }
+
+  return { score, reasons };
+}
+
+export function getStatusDisplay(resident) {
+  switch (resident.status) {
+    case 'needs_help':
+      return { key: 'needs_help', label: 'Needs Help', colorGroup: 'red' };
+    case 'missed':
+      return { key: 'missed', label: 'Missed Check-In', colorGroup: 'red' };
+    case 'due':
+      return { key: 'due', label: 'Check-In Due', colorGroup: 'yellow' };
+    case 'safe':
+    default:
+      return { key: 'safe', label: 'Safe', colorGroup: 'green' };
+  }
+}
+
+export async function getResidents() {
+  const { residents } = ensureInitialized();
+  return residents.map((resident) => ({
+    ...resident,
+    priority: calculatePriority(resident),
+    statusDisplay: getStatusDisplay(resident),
+  }));
+}
+
+export async function getResidentById(id) {
+  const residents = await getResidents();
+  return residents.find((r) => r.id === id) || null;
+}
+
+export async function getCurrentResident() {
+  ensureInitialized();
+  const id = readStorage(STORAGE_KEYS.CURRENT_RESIDENT_ID);
+  if (!id) return null;
+  return getResidentById(id);
+}
+
+export async function registerResident(profile) {
+  const activeLoc = getActiveAnchor();
+  if (!activeLoc) {
+    throw new Error('Please choose a location first.');
+  }
+
+  const { residents } = ensureInitialized();
+  const existingId = readStorage(STORAGE_KEYS.CURRENT_RESIDENT_ID);
+  const coords = coordsForArea(activeLoc.lat, activeLoc.lng, profile.area);
+  const nowIso = new Date().toISOString();
+
+  const existingIndex = existingId ? residents.findIndex((r) => r.id === existingId) : -1;
+
+  let savedResident;
+  if (existingIndex >= 0) {
+    savedResident = {
+      ...residents[existingIndex],
+      name: profile.name.trim(),
+      area: profile.area,
+      lat: coords.lat,
+      lng: coords.lng,
+      livesAlone: Boolean(profile.livesAlone),
+      hasHeating: Boolean(profile.hasHeating),
+      usesMedicalEquipment: Boolean(profile.usesMedicalEquipment),
+    };
+    residents[existingIndex] = savedResident;
+  } else {
+    savedResident = {
+      id: `res-user-${Date.now()}`,
+      name: profile.name.trim(),
+      area: profile.area,
+      lat: Number((coords.lat + 0.002).toFixed(5)),
+      lng: Number((coords.lng - 0.002).toFixed(5)),
+      livesAlone: Boolean(profile.livesAlone),
+      hasHeating: Boolean(profile.hasHeating),
+      usesMedicalEquipment: Boolean(profile.usesMedicalEquipment),
+      status: 'due',
+      volunteerStatus: 'none',
+      lastCheckInAt: null,
+      nextCheckInAt: nowIso,
+      notes: 'Registered via WarmCheck Resident page.',
+      isDemo: false,
+    };
+    residents.unshift(savedResident);
+  }
+
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
+  writeStorage(STORAGE_KEYS.CURRENT_RESIDENT_ID, savedResident.id);
+  return {
+    ...savedResident,
+    priority: calculatePriority(savedResident),
+    statusDisplay: getStatusDisplay(savedResident),
+  };
+}
+
+export async function submitCheckIn(residentId, type) {
+  const { residents } = ensureInitialized();
+  const index = residents.findIndex((r) => r.id === residentId);
+  if (index === -1) {
+    throw new Error('Resident record not found.');
+  }
+
+  const now = new Date();
+  const nextCheckIn = new Date(now.getTime() + CHECKIN_INTERVAL_HOURS * HOUR_MS);
+  const nextStatus = type === 'needs_help' ? 'needs_help' : 'safe';
+
+  const updated = {
+    ...residents[index],
+    status: nextStatus,
+    volunteerStatus: nextStatus === 'needs_help' ? 'none' : residents[index].volunteerStatus,
+    lastCheckInAt: now.toISOString(),
+    nextCheckInAt: nextCheckIn.toISOString(),
+  };
+
+  residents[index] = updated;
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
+
+  return {
+    ...updated,
+    priority: calculatePriority(updated),
+    statusDisplay: getStatusDisplay(updated),
+  };
+}
+
+export async function markCaseContacted(residentId) {
+  const { residents } = ensureInitialized();
+  const index = residents.findIndex((r) => r.id === residentId);
+  if (index === -1) {
+    throw new Error('Resident record not found.');
+  }
+
+  const updated = {
+    ...residents[index],
+    volunteerStatus: 'contacted',
+    contactedAt: new Date().toISOString(),
+  };
+  residents[index] = updated;
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
+
+  return {
+    ...updated,
+    priority: calculatePriority(updated),
+    statusDisplay: getStatusDisplay(updated),
+  };
+}
+
+export async function markCaseResolved(residentId) {
+  const { residents } = ensureInitialized();
+  const index = residents.findIndex((r) => r.id === residentId);
+  if (index === -1) {
+    throw new Error('Resident record not found.');
+  }
+
+  const now = new Date();
+  const nextCheckIn = new Date(now.getTime() + CHECKIN_INTERVAL_HOURS * HOUR_MS);
+
+  const updated = {
+    ...residents[index],
+    status: 'safe',
+    volunteerStatus: 'resolved',
+    resolvedAt: now.toISOString(),
+    lastCheckInAt: now.toISOString(),
+    nextCheckInAt: nextCheckIn.toISOString(),
+  };
+  residents[index] = updated;
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
+
+  return {
+    ...updated,
+    priority: calculatePriority(updated),
+    statusDisplay: getStatusDisplay(updated),
+  };
+}
+
+export async function simulateMissedCheckIn() {
+  const { residents } = ensureInitialized();
+  if (residents.length === 0) {
+    throw new Error('Please choose a location first.');
+  }
+
+  const candidateIndex = residents.findIndex(
+    (r) => r.status === 'due' || r.status === 'safe'
+  );
+
+  const targetIndex = candidateIndex >= 0 ? candidateIndex : 0;
+  const target = residents[targetIndex];
+  const updated = {
+    ...target,
+    status: 'missed',
+    volunteerStatus: 'none',
+    nextCheckInAt: hoursFromNow(-1.5),
+  };
+
+  residents[targetIndex] = updated;
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
+
+  return {
+    affectedResident: {
+      ...updated,
+      priority: calculatePriority(updated),
+      statusDisplay: getStatusDisplay(updated),
+    },
+    residents: await getResidents(),
+  };
+}
+
+export async function resetDemoData() {
+  const activeLoc = getActiveAnchor();
+  if (!activeLoc) {
+    return { residents: [], shelters: [] };
+  }
+
+  window.localStorage.removeItem(STORAGE_KEYS.CURRENT_RESIDENT_ID);
+  window.localStorage.removeItem(STORAGE_KEYS.RESIDENTS);
+  window.localStorage.removeItem(STORAGE_KEYS.SHELTERS);
+  const { shelters } = seedDemoForLocation(activeLoc);
+
+  return {
+    residents: await getResidents(),
+    shelters,
+  };
+}
+
+export async function getShelters() {
+  const { shelters } = ensureInitialized();
+  return shelters;
+}
