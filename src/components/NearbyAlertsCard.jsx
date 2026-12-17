@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -16,6 +16,35 @@ import { formatLocationDateTime } from '../utils/formatTime';
 
 const ALERTS_REFRESH_MS = 10 * 60 * 1000;
 const NEWS_REFRESH_MS = 15 * 60 * 1000;
+const INITIAL_VISIBLE_COUNT = 3;
+const LOAD_MORE_STEP = 5;
+
+const SEVERITY_RANK = {
+  extreme: 0,
+  severe: 1,
+  moderate: 2,
+  minor: 3,
+  unknown: 4,
+};
+
+export function sortWeatherAlerts(items) {
+  return [...items].sort((a, b) => {
+    const rankA = SEVERITY_RANK[String(a.severity || '').toLowerCase()] ?? 4;
+    const rankB = SEVERITY_RANK[String(b.severity || '').toLowerCase()] ?? 4;
+    if (rankA !== rankB) return rankA - rankB;
+    const timeA = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+    const timeB = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+    return timeB - timeA;
+  });
+}
+
+export function sortFireAlerts(items) {
+  return [...items].sort((a, b) => {
+    const distA = typeof a.distanceMiles === 'number' ? a.distanceMiles : Number.MAX_SAFE_INTEGER;
+    const distB = typeof b.distanceMiles === 'number' ? b.distanceMiles : Number.MAX_SAFE_INTEGER;
+    return distA - distB;
+  });
+}
 
 const FILTERS = [
   { id: 'all', label: 'All', icon: ShieldAlert },
@@ -66,6 +95,9 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
   const [filter, setFilter] = useState('all');
   const [expandedIds, setExpandedIds] = useState({});
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
+  const [animateFromIndex, setAnimateFromIndex] = useState(INITIAL_VISIBLE_COUNT);
+  const sectionRef = useRef(null);
 
   // Local news state (refreshed independently every 15 minutes)
   const [newsStories, setNewsStories] = useState([]);
@@ -124,6 +156,8 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
 
   useEffect(() => {
     setExpandedIds({});
+    setVisibleCount(INITIAL_VISIBLE_COUNT);
+    setAnimateFromIndex(INITIAL_VISIBLE_COUNT);
     loadAlerts();
 
     const intervalId = window.setInterval(() => {
@@ -151,19 +185,48 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
+  function handleFilterChange(nextFilter) {
+    setFilter(nextFilter);
+    setVisibleCount(INITIAL_VISIBLE_COUNT);
+    setAnimateFromIndex(INITIAL_VISIBLE_COUNT);
+  }
+
+  function handleViewMore() {
+    setAnimateFromIndex(visibleCount);
+    setVisibleCount((prev) => prev + LOAD_MORE_STEP);
+  }
+
+  function handleShowLess() {
+    setVisibleCount(INITIAL_VISIBLE_COUNT);
+    setAnimateFromIndex(INITIAL_VISIBLE_COUNT);
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    sectionRef.current?.scrollIntoView({
+      behavior: prefersReduced ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  }
+
   function handleRefreshAll() {
     loadAlerts();
     loadNews();
   }
 
-  const allItems = [...weatherAlerts, ...fireAlerts];
+  const sortedWeather = sortWeatherAlerts(weatherAlerts);
+  const sortedFire = sortFireAlerts(fireAlerts);
+  const allItems = [...sortedWeather, ...sortedFire];
   const visibleItems =
-    filter === 'weather' ? weatherAlerts : filter === 'fire' ? fireAlerts : allItems;
+    filter === 'weather' ? sortedWeather : filter === 'fire' ? sortedFire : allItems;
+  const displayedItems = visibleItems.slice(0, visibleCount);
+  const remainingCount = Math.max(0, visibleItems.length - displayedItems.length);
+  const showPaginationButton = visibleItems.length > INITIAL_VISIBLE_COUNT;
 
   const counts = {
     all: allItems.length,
-    weather: weatherAlerts.length,
-    fire: fireAlerts.length,
+    weather: sortedWeather.length,
+    fire: sortedFire.length,
   };
 
   const bothFailed = weatherError && fireError;
@@ -174,6 +237,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
 
   return (
     <section
+      ref={sectionRef}
       id="alerts-section"
       aria-labelledby="nearby-alerts-heading"
       className={`wc-card-enter wc-delay-2 wc-surface-card scroll-mt-24 rounded-2xl border-2 bg-surface p-5 shadow-porch sm:p-7 ${orangeCardBorder}`}
@@ -223,7 +287,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
               key={id}
               type="button"
               aria-pressed={active}
-              onClick={() => setFilter(id)}
+              onClick={() => handleFilterChange(id)}
               className={`wc-btn inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 px-4 py-2 text-base font-extrabold ${
                 active
                   ? 'border-amber-500 bg-amber-400 text-slate-950 shadow-porch'
@@ -316,20 +380,29 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
           </div>
         )}
 
-        {visibleItems.length > 0 && (
-          <ul className="space-y-4">
-            {visibleItems.map((item) => {
-              const isExpanded = Boolean(expandedIds[item.id]);
-              const isFire = item.kind === 'fire';
-              const CardIcon = isFire ? Flame : CloudLightning;
-              const timeText =
-                formatLocationDateTime(item.timestamp, location?.timezone) || 'Time not listed';
+        {displayedItems.length > 0 && (
+          <>
+            <ul className="space-y-4">
+              {displayedItems.map((item, idx) => {
+                const isExpanded = Boolean(expandedIds[item.id]);
+                const isFire = item.kind === 'fire';
+                const CardIcon = isFire ? Flame : CloudLightning;
+                const timeText =
+                  formatLocationDateTime(item.timestamp, location?.timezone) || 'Time not listed';
+                const isNewlyRevealed = idx >= animateFromIndex;
 
-              return (
-                <li
-                  key={item.id}
-                  className={`rounded-2xl border bg-canvas transition ${orangeCardBorder}`}
-                >
+                return (
+                  <li
+                    key={item.id}
+                    style={
+                      isNewlyRevealed
+                        ? { animationDelay: `${Math.min((idx - animateFromIndex) * 60, 240)}ms` }
+                        : undefined
+                    }
+                    className={`rounded-2xl border bg-canvas transition ${orangeCardBorder} ${
+                      isNewlyRevealed ? 'wc-card-enter' : ''
+                    }`}
+                  >
                   <button
                     type="button"
                     onClick={() => toggleExpanded(item.id)}
@@ -456,7 +529,32 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
                 </li>
               );
             })}
-          </ul>
+            </ul>
+
+            {showPaginationButton && (
+              <div className="mt-4 flex justify-center sm:justify-start">
+                {remainingCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleViewMore}
+                    className="wc-btn inline-flex min-h-[64px] w-full items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface px-6 py-3 text-[1.125rem] font-extrabold text-ink hover:bg-surface-hover sm:w-auto"
+                  >
+                    <ChevronDown className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
+                    <span>View more ({remainingCount} left)</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleShowLess}
+                    className="wc-btn inline-flex min-h-[64px] w-full items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface px-6 py-3 text-[1.125rem] font-extrabold text-ink hover:bg-surface-hover sm:w-auto"
+                  >
+                    <ChevronUp className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
+                    <span>Show less</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
 
