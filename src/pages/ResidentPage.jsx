@@ -7,6 +7,7 @@ import {
   CheckSquare,
   Clock,
   Compass,
+  Droplets,
   Edit3,
   Flame,
   HeartPulse,
@@ -18,8 +19,10 @@ import {
   Pill,
   ShieldAlert,
   Square,
+  ThermometerSnowflake,
   User,
   Utensils,
+  Wrench,
   X,
   ZapOff,
 } from 'lucide-react';
@@ -27,10 +30,27 @@ import HelpLocationPickerMap from '../components/HelpLocationPickerMap';
 import {
   getCurrentResident,
   registerResident,
+  saveEmergencyDebrief,
   submitCheckIn,
+  submitOutageReport,
 } from '../services/data';
+import { formatAndValidateUSPhone } from '../services/auth';
 import { verifyUSLocation } from '../services/weather';
 import { formatLocationDateTime } from '../utils/formatTime';
+
+const OUTAGE_ISSUES = [
+  { id: 'No heat / furnace failure', label: 'No heat / furnace failure', icon: Flame },
+  { id: 'Power outage', label: 'Power outage', icon: ZapOff },
+  { id: 'Frozen / burst pipes', label: 'Frozen / burst pipes', icon: Droplets },
+  { id: 'Drafts / low fuel', label: 'Drafts / low fuel', icon: ThermometerSnowflake },
+];
+
+const OUTAGE_STAGES = [
+  { key: 'received', label: 'Received' },
+  { key: 'assigned', label: 'Assigned' },
+  { key: 'contacted', label: 'Contacted' },
+  { key: 'resolved', label: 'Resolved' },
+];
 
 const HELP_CHOICES = [
   { id: 'No heat', label: 'No heat', icon: Flame },
@@ -124,11 +144,21 @@ export default function ResidentPage({ location, theme }) {
   const [livesAlone, setLivesAlone] = useState(false);
   const [hasHeating, setHasHeating] = useState(true);
   const [usesMedicalEquipment, setUsesMedicalEquipment] = useState(false);
+  const [emergencyContactName, setEmergencyContactName] = useState('');
+  const [emergencyContactRelationship, setEmergencyContactRelationship] = useState('');
+  const [emergencyContactPhone, setEmergencyContactPhone] = useState('');
 
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [checkingIn, setCheckingIn] = useState(false);
   const [actionError, setActionError] = useState('');
+
+  // Utility / heating outage reporting state
+  const [selectedOutageIssue, setSelectedOutageIssue] = useState('');
+  const [outageDetails, setOutageDetails] = useState('');
+  const [outageSubmitting, setOutageSubmitting] = useState(false);
+  const [outageMessage, setOutageMessage] = useState('');
+  const [debriefNote, setDebriefNote] = useState('');
 
   // Help request dialog state (Step 1: choices, Step 2: exact emergency location)
   const [helpDialogOpen, setHelpDialogOpen] = useState(false);
@@ -155,6 +185,9 @@ export default function ResidentPage({ location, theme }) {
           setLivesAlone(Boolean(current.livesAlone));
           setHasHeating(Boolean(current.hasHeating));
           setUsesMedicalEquipment(Boolean(current.usesMedicalEquipment));
+          setEmergencyContactName(current.emergencyContact?.name || '');
+          setEmergencyContactRelationship(current.emergencyContact?.relationship || '');
+          setEmergencyContactPhone(current.emergencyContact?.phone || '');
         }
         setLoading(false);
       })
@@ -185,6 +218,9 @@ export default function ResidentPage({ location, theme }) {
     setLivesAlone(Boolean(resident.livesAlone));
     setHasHeating(Boolean(resident.hasHeating));
     setUsesMedicalEquipment(Boolean(resident.usesMedicalEquipment));
+    setEmergencyContactName(resident.emergencyContact?.name || '');
+    setEmergencyContactRelationship(resident.emergencyContact?.relationship || '');
+    setEmergencyContactPhone(resident.emergencyContact?.phone || '');
     setErrors({});
     setActionError('');
     setIsEditing(true);
@@ -307,6 +343,19 @@ export default function ResidentPage({ location, theme }) {
       nextErrors.neighbourhood = 'Please enter your neighbourhood.';
     }
 
+    if (!emergencyContactRelationship.trim()) {
+      nextErrors.emergencyContactRelationship = 'Relationship is required';
+    }
+
+    let formattedEmergencyPhone = '';
+    if (emergencyContactPhone.trim()) {
+      try {
+        formattedEmergencyPhone = formatAndValidateUSPhone(emergencyContactPhone).formatted;
+      } catch (err) {
+        nextErrors.emergencyContactPhone = err.message;
+      }
+    }
+
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       return;
@@ -323,6 +372,11 @@ export default function ResidentPage({ location, theme }) {
         livesAlone,
         hasHeating,
         usesMedicalEquipment,
+        emergencyContact: {
+          name: emergencyContactName.trim(),
+          relationship: emergencyContactRelationship.trim(),
+          phone: formattedEmergencyPhone,
+        },
       });
       setResident(saved);
       setIsEditing(false);
@@ -345,6 +399,38 @@ export default function ResidentPage({ location, theme }) {
     } finally {
       setCheckingIn(false);
     }
+  }
+
+  async function handleOutageSubmit(event) {
+    event.preventDefault();
+    if (!resident || !selectedOutageIssue) return;
+    setOutageSubmitting(true);
+    setOutageMessage('');
+    setActionError('');
+    try {
+      const updated = await submitOutageReport(resident.id, {
+        issueType: selectedOutageIssue,
+        details: outageDetails,
+      });
+      setResident(updated);
+      setSelectedOutageIssue('');
+      setOutageDetails('');
+      setOutageMessage('Outage report saved and queued for volunteer follow-up.');
+    } catch (err) {
+      setActionError(err?.message || 'Could not submit outage report.');
+    } finally {
+      setOutageSubmitting(false);
+    }
+  }
+
+  async function handleDebriefSubmit(reachedInTime) {
+    if (!resident) return;
+    const updated = await saveEmergencyDebrief(resident.id, {
+      reachedInTime,
+      note: debriefNote,
+    });
+    setResident(updated);
+    setDebriefNote('');
   }
 
   if (loading) {
@@ -472,6 +558,101 @@ export default function ResidentPage({ location, theme }) {
                 onChange={setUsesMedicalEquipment}
               />
             </fieldset>
+
+            {/* Emergency Contact */}
+            <div className="space-y-3 rounded-xl border border-edge-subtle bg-canvas p-4">
+              <p className="text-base font-bold text-ink">
+                Emergency contact
+              </p>
+              <p className="text-sm text-ink-muted">
+                Used only if two consecutive check-ins or a 10:00 AM escalation go unanswered.
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="resident-ec-name" className="block text-sm font-bold text-ink">
+                    Contact name
+                  </label>
+                  <input
+                    id="resident-ec-name"
+                    type="text"
+                    value={emergencyContactName}
+                    onChange={(e) => setEmergencyContactName(e.target.value)}
+                    placeholder="e.g. Sarah Kowalski"
+                    className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-edge bg-surface px-3.5 py-2 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="resident-ec-relationship"
+                    className="block text-sm font-bold text-ink"
+                  >
+                    Relationship
+                  </label>
+                  <input
+                    id="resident-ec-relationship"
+                    type="text"
+                    required
+                    value={emergencyContactRelationship}
+                    onChange={(e) => {
+                      setEmergencyContactRelationship(e.target.value);
+                      if (errors.emergencyContactRelationship) {
+                        setErrors((prev) => ({ ...prev, emergencyContactRelationship: '' }));
+                      }
+                    }}
+                    placeholder="e.g., Daughter, Son, Neighbor, Friend"
+                    aria-invalid={Boolean(errors.emergencyContactRelationship)}
+                    aria-describedby={
+                      errors.emergencyContactRelationship
+                        ? 'resident-ec-relationship-error'
+                        : undefined
+                    }
+                    className={`mt-1 min-h-[48px] w-full rounded-xl border-2 bg-surface px-3.5 py-2 text-base text-ink placeholder:text-ink-muted ${
+                      errors.emergencyContactRelationship
+                        ? 'border-red-600'
+                        : 'border-edge focus:border-amber-500'
+                    }`}
+                  />
+                  {errors.emergencyContactRelationship && (
+                    <p
+                      id="resident-ec-relationship-error"
+                      role="alert"
+                      className={`mt-1 text-sm font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}
+                    >
+                      {errors.emergencyContactRelationship}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label htmlFor="resident-ec-phone" className="block text-sm font-bold text-ink">
+                    Contact US phone
+                  </label>
+                  <input
+                    id="resident-ec-phone"
+                    type="tel"
+                    value={emergencyContactPhone}
+                    onChange={(e) => {
+                      setEmergencyContactPhone(e.target.value);
+                      if (errors.emergencyContactPhone) {
+                        setErrors((prev) => ({ ...prev, emergencyContactPhone: '' }));
+                      }
+                    }}
+                    placeholder="(212) 555-0123"
+                    aria-invalid={Boolean(errors.emergencyContactPhone)}
+                    className={`mt-1 min-h-[48px] w-full rounded-xl border-2 bg-surface px-3.5 py-2 text-base text-ink placeholder:text-ink-muted focus:border-amber-500 ${
+                      errors.emergencyContactPhone ? 'border-red-600' : 'border-edge'
+                    }`}
+                  />
+                  {errors.emergencyContactPhone && (
+                    <p
+                      role="alert"
+                      className={`mt-1 text-sm font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}
+                    >
+                      {errors.emergencyContactPhone}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
 
             {actionError && (
               <p
@@ -737,6 +918,198 @@ export default function ResidentPage({ location, theme }) {
             <span>Edit my details</span>
           </button>
         </div>
+      </section>
+
+      {/* Daily 10:00 AM Escalation & Emergency Contact Info */}
+      <section
+        aria-label="Daily wellness check-in schedule"
+        className="wc-card-enter wc-surface-card rounded-2xl border-2 border-edge bg-surface p-5 sm:p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-extrabold text-ink">
+              Daily wellness schedule
+            </h2>
+            <p className="mt-1 text-sm text-ink-muted">
+              Check in by <strong>10:00 AM</strong> local time. Unanswered check-ins escalate to
+              volunteers after <strong>24 hours</strong> (<strong>12 hours</strong> during Cold
+              Advisories), and activate emergency contacts if two cycles are missed.
+            </p>
+          </div>
+          {(resident.emergencyContact?.phone || resident.emergencyContact?.relationship) && (
+            <span className="rounded-xl border border-edge bg-canvas px-3 py-1.5 text-sm font-bold text-ink">
+              Emergency contact: {resident.emergencyContact.name || 'Saved'}
+              {resident.emergencyContact.relationship &&
+                ` · ${resident.emergencyContact.relationship}`}
+              {resident.emergencyContact.phone && ` (${resident.emergencyContact.phone})`}
+            </span>
+          )}
+        </div>
+      </section>
+
+      {/* Post-Emergency Debrief when a case was resolved */}
+      {resident.volunteerStatus === 'resolved' && !resident.lastDebrief && (
+        <section
+          aria-label="Follow-up feedback"
+          className={`wc-surface-card rounded-2xl border-2 p-5 sm:p-6 ${
+            isLight ? 'border-emerald-700 bg-emerald-50' : 'border-emerald-500/70 bg-emerald-950/35'
+          }`}
+        >
+          <h2 className="font-display text-xl font-extrabold text-ink">
+            Post-assistance check-in
+          </h2>
+          <p className="mt-1 text-base text-ink-muted">
+            Your last help request was marked resolved. Did a volunteer reach you in time?
+          </p>
+          <input
+            type="text"
+            maxLength={280}
+            value={debriefNote}
+            onChange={(e) => setDebriefNote(e.target.value)}
+            placeholder="Optional feedback for volunteers (up to 280 chars)"
+            className="mt-3 min-h-[48px] w-full rounded-xl border-2 border-edge bg-surface px-4 py-2 text-base text-ink placeholder:text-ink-muted"
+          />
+          <div className="mt-3 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => handleDebriefSubmit(true)}
+              className="wc-btn min-h-[48px] rounded-xl bg-emerald-500 px-5 py-2.5 text-base font-extrabold text-slate-950 hover:bg-emerald-400"
+            >
+              Yes, reached in time
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDebriefSubmit(false)}
+              className="wc-btn min-h-[48px] rounded-xl border-2 border-edge bg-surface px-5 py-2.5 text-base font-bold text-ink hover:bg-surface-hover"
+            >
+              Needed faster response
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Heating / Utility Outage Reporting + Status Workflow */}
+      <section
+        aria-labelledby="outage-report-heading"
+        className="wc-card-enter wc-delay-2 wc-surface-card rounded-2xl border-2 border-edge bg-surface p-5 sm:p-7"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2
+              id="outage-report-heading"
+              className="flex items-center gap-2 font-display text-xl font-extrabold text-ink"
+            >
+              <Wrench className="h-5 w-5 text-accent-text" aria-hidden="true" />
+              <span>Report heating or utility outage</span>
+            </h2>
+            <p className="mt-1 text-base text-ink-muted">
+              Select the issue in your home and track volunteer progress from Received to Resolved.
+            </p>
+          </div>
+        </div>
+
+        {/* Status Tracking Workflow */}
+        {resident.outageReport && (
+          <div className="mt-4 rounded-xl border-2 border-amber-500/70 bg-canvas p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-base font-extrabold text-ink">
+                Active Outage: {resident.outageReport.issueType}
+              </p>
+              <span className="text-xs font-bold text-ink-muted">
+                Updated{' '}
+                {formatLocationDateTime(resident.outageReport.updatedAt, location?.timezone)}
+              </span>
+            </div>
+            {resident.outageReport.details && (
+              <p className="mt-1 text-sm text-ink-muted">{resident.outageReport.details}</p>
+            )}
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {OUTAGE_STAGES.map((stage, idx) => {
+                const currentIdx = OUTAGE_STAGES.findIndex(
+                  (s) => s.key === resident.outageReport.stage
+                );
+                const reached = idx <= currentIdx;
+                return (
+                  <div
+                    key={stage.key}
+                    className={`rounded-xl border-2 px-3 py-2 text-center text-sm font-extrabold ${
+                      reached
+                        ? 'border-amber-500 bg-amber-400 text-slate-950'
+                        : 'border-edge-subtle bg-surface text-ink-muted'
+                    }`}
+                  >
+                    {idx + 1}. {stage.label}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {outageMessage && (
+          <p
+            role="status"
+            className={`mt-4 rounded-xl border-2 p-3 text-base font-bold ${
+              isLight
+                ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
+                : 'border-emerald-400/70 bg-emerald-950/50 text-emerald-100'
+            }`}
+          >
+            {outageMessage}
+          </p>
+        )}
+
+        <form onSubmit={handleOutageSubmit} className="mt-4 space-y-4">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {OUTAGE_ISSUES.map(({ id, label, icon: Icon }) => {
+              const selected = selectedOutageIssue === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSelectedOutageIssue(id)}
+                  aria-pressed={selected}
+                  className={`wc-btn flex min-h-[60px] items-center gap-3 rounded-xl border-2 px-4 py-3 text-left text-base font-extrabold ${
+                    selected
+                      ? 'border-amber-500 bg-amber-400 text-slate-950'
+                      : 'border-edge bg-canvas text-ink hover:bg-surface-hover'
+                  }`}
+                >
+                  <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="outage-details" className="text-sm font-bold text-ink">
+                Optional details
+              </label>
+              <span aria-live="polite" className="text-xs font-bold text-ink-muted">
+                {outageDetails.length} / 280 characters
+              </span>
+            </div>
+            <textarea
+              id="outage-details"
+              rows={2}
+              maxLength={280}
+              value={outageDetails}
+              onChange={(e) => setOutageDetails(e.target.value.slice(0, 280))}
+              placeholder="e.g. Furnace stopped around 6 AM; indoor temp dropping."
+              className="mt-1.5 w-full rounded-xl border-2 border-edge bg-canvas px-4 py-2.5 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={outageSubmitting || !selectedOutageIssue}
+            className="wc-btn inline-flex min-h-[52px] w-full items-center justify-center rounded-xl bg-amber-400 px-6 py-3 text-base font-extrabold text-slate-950 shadow-porch hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+          >
+            {outageSubmitting ? 'Sending...' : 'Submit outage report'}
+          </button>
+        </form>
       </section>
 
       {/* Help Options + Exact Location Dialog */}

@@ -5,9 +5,16 @@ const STORAGE_KEYS = {
   DEMO_ANCHOR: 'warmcheck_demo_anchor_v1',
   CURRENT_RESIDENT_ID: 'warmcheck_current_resident_id_v1',
   LARGER_TEXT: 'warmcheck_larger_text_v1',
+  FONT_SIZE_MODE: 'warmcheck_font_size_mode_v1',
+  HIGH_CONTRAST: 'warmcheck_high_contrast_v1',
+  LANGUAGE: 'warmcheck_language_v1',
+  ALERT_DISMISSED: 'warmcheck_alert_dismissed_v1',
   THEME: 'warmcheck_theme_v1',
   SHELTER_HOLDS: 'warmcheck_shelter_holds_v1',
 };
+
+const ALERT_DISMISS_DURATION_MS = 4 * 60 * 60 * 1000;
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 const CHECKIN_INTERVAL_HOURS = 12;
 const HOUR_MS = 60 * 60 * 1000;
@@ -291,6 +298,7 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
       openCots: 42,
       totalCots: 60,
       powerStatus: 'generator',
+      sidewalkStatus: 'plowed',
       staffNote: 'Hot soup, warm tea, and medical charging stations open on ground floor.',
       phone: '(555) 014-1200',
       amenities: ['Backup generator', 'Wheelchair accessible', 'Hot soup & tea', 'Medical charging'],
@@ -306,6 +314,7 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
       openCots: 18,
       totalCots: 35,
       powerStatus: 'generator',
+      sidewalkStatus: 'plowed',
       staffNote: 'Extra winter coats and blankets available; pets welcome in quiet annex.',
       phone: '(555) 018-4410',
       amenities: ['Backup generator', 'Wheelchair accessible', 'Blankets & warm coats', 'Pet-friendly area'],
@@ -321,6 +330,7 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
       openCots: 24,
       totalCots: 45,
       powerStatus: 'grid',
+      sidewalkStatus: 'unplowed',
       staffNote: 'Quiet senior seating room with nurse check-ins and oxygen outlet access.',
       phone: '(555) 016-2890',
       amenities: ['Wheelchair accessible', 'Hot meals', 'Medical charging', 'Quiet senior room'],
@@ -336,6 +346,7 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
       openCots: 29,
       totalCots: 50,
       powerStatus: 'generator',
+      sidewalkStatus: 'plowed',
       staffNote: 'Hot breakfast and dinner served; volunteer shuttle loops every 45 min.',
       phone: '(555) 019-9300',
       amenities: ['Backup generator', 'Hot breakfast & dinner', 'Medical charging', 'Volunteer shuttle'],
@@ -351,13 +362,15 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
       openCots: 4,
       totalCots: 20,
       powerStatus: 'grid',
+      sidewalkStatus: 'icy',
+      ageHours: -24 * 8,
       staffNote: 'Step-free entrance; almost full tonight — call ahead or check Central Warming.',
       phone: '(555) 017-6620',
       amenities: ['Wheelchair accessible', 'Quiet senior room', 'Hot soup & tea', 'Blankets & warm coats'],
     },
   ];
 
-  const updatedAt = hoursFromNow(-0.2);
+  const defaultUpdatedAt = hoursFromNow(-0.2);
 
   return shelterTemplates.map((item) => ({
     id: item.id,
@@ -371,8 +384,9 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
     totalCots: item.totalCots,
     capacityText: `${item.openCots} of ${item.totalCots} cots available`,
     powerStatus: item.powerStatus,
+    sidewalkStatus: item.sidewalkStatus || 'plowed',
     staffNote: item.staffNote,
-    updatedAt,
+    updatedAt: typeof item.ageHours === 'number' ? hoursFromNow(item.ageHours) : defaultUpdatedAt,
     phone: item.phone,
     amenities: item.amenities,
     isDemo: true,
@@ -637,6 +651,7 @@ export async function registerResident(profile) {
       livesAlone: Boolean(profile.livesAlone),
       hasHeating: Boolean(profile.hasHeating),
       usesMedicalEquipment: Boolean(profile.usesMedicalEquipment),
+      emergencyContact: profile.emergencyContact || prev.emergencyContact || null,
     };
     residents[existingIndex] = savedResident;
   } else {
@@ -650,6 +665,7 @@ export async function registerResident(profile) {
       livesAlone: Boolean(profile.livesAlone),
       hasHeating: Boolean(profile.hasHeating),
       usesMedicalEquipment: Boolean(profile.usesMedicalEquipment),
+      emergencyContact: profile.emergencyContact || null,
       status: 'due',
       volunteerStatus: 'none',
       lastCheckInAt: null,
@@ -714,11 +730,95 @@ export async function submitCheckIn(residentId, type, helpDetails = null) {
     lastCheckInAt: nowIso,
     nextCheckInAt: nextCheckIn,
     helpRequest: nextHelpRequest,
+    outageReport: isHelp ? existing.outageReport || null : null,
   };
 
   residents[index] = updated;
   writeStorage(STORAGE_KEYS.RESIDENTS, residents);
 
+  return {
+    ...updated,
+    priority: calculatePriority(updated),
+    statusDisplay: getStatusDisplay(updated),
+  };
+}
+
+export async function submitOutageReport(residentId, { issueType, details = '' }) {
+  const { residents } = ensureInitialized();
+  const index = residents.findIndex((r) => r.id === residentId);
+  if (index === -1) {
+    throw new Error('Resident record not found.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const trimmedDetails = String(details || '').trim().slice(0, 280);
+  const existing = residents[index];
+
+  const outageReport = {
+    id: `outage-${Date.now()}`,
+    issueType: String(issueType || 'No heat / furnace'),
+    details: trimmedDetails,
+    stage: 'received',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const mappedChoice = issueType.toLowerCase().includes('power')
+    ? 'Power outage'
+    : 'No heat';
+
+  const updated = {
+    ...existing,
+    status: 'needs_help',
+    volunteerStatus: 'none',
+    lastCheckInAt: nowIso,
+    nextCheckInAt: null,
+    outageReport,
+    helpRequest: existing.helpRequest || {
+      choices: [mappedChoice],
+      otherText: trimmedDetails,
+      address: '',
+      lat: existing.lat,
+      lng: existing.lng,
+      locationPrecision: 'approximate',
+      requestedAt: nowIso,
+    },
+  };
+
+  residents[index] = updated;
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
+  return {
+    ...updated,
+    priority: calculatePriority(updated),
+    statusDisplay: getStatusDisplay(updated),
+  };
+}
+
+export async function claimCaseForVolunteer(residentId, volunteerName = 'Volunteer') {
+  const { residents } = ensureInitialized();
+  const index = residents.findIndex((r) => r.id === residentId);
+  if (index === -1) {
+    throw new Error('Resident record not found.');
+  }
+
+  const prev = residents[index];
+  const nowIso = new Date().toISOString();
+  const updated = {
+    ...prev,
+    volunteerStatus: prev.volunteerStatus === 'contacted' ? 'contacted' : 'assigned',
+    assignedTo: String(volunteerName || 'Volunteer').trim(),
+    assignedAt: nowIso,
+    outageReport: prev.outageReport
+      ? {
+          ...prev.outageReport,
+          stage: prev.outageReport.stage === 'received' ? 'assigned' : prev.outageReport.stage,
+          updatedAt: nowIso,
+        }
+      : prev.outageReport || null,
+  };
+
+  residents[index] = updated;
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
   return {
     ...updated,
     priority: calculatePriority(updated),
@@ -733,10 +833,15 @@ export async function markCaseContacted(residentId) {
     throw new Error('Resident record not found.');
   }
 
+  const prev = residents[index];
+  const nowIso = new Date().toISOString();
   const updated = {
-    ...residents[index],
+    ...prev,
     volunteerStatus: 'contacted',
-    contactedAt: new Date().toISOString(),
+    contactedAt: nowIso,
+    outageReport: prev.outageReport
+      ? { ...prev.outageReport, stage: 'contacted', updatedAt: nowIso }
+      : prev.outageReport || null,
   };
   residents[index] = updated;
   writeStorage(STORAGE_KEYS.RESIDENTS, residents);
@@ -756,20 +861,47 @@ export async function markCaseResolved(residentId) {
   }
 
   const now = new Date();
+  const nowIso = now.toISOString();
   const nextCheckIn = new Date(now.getTime() + CHECKIN_INTERVAL_HOURS * HOUR_MS);
+  const prev = residents[index];
 
   const updated = {
-    ...residents[index],
+    ...prev,
     status: 'safe',
     volunteerStatus: 'resolved',
-    resolvedAt: now.toISOString(),
-    lastCheckInAt: now.toISOString(),
+    resolvedAt: nowIso,
+    lastCheckInAt: nowIso,
     nextCheckInAt: nextCheckIn.toISOString(),
     helpRequest: null,
+    outageReport: prev.outageReport
+      ? { ...prev.outageReport, stage: 'resolved', updatedAt: nowIso }
+      : prev.outageReport || null,
   };
   residents[index] = updated;
   writeStorage(STORAGE_KEYS.RESIDENTS, residents);
 
+  return {
+    ...updated,
+    priority: calculatePriority(updated),
+    statusDisplay: getStatusDisplay(updated),
+  };
+}
+
+export async function saveEmergencyDebrief(residentId, { reachedInTime, note = '' }) {
+  const { residents } = ensureInitialized();
+  const index = residents.findIndex((r) => r.id === residentId);
+  if (index === -1) throw new Error('Resident record not found.');
+
+  const updated = {
+    ...residents[index],
+    lastDebrief: {
+      reachedInTime: Boolean(reachedInTime),
+      note: String(note || '').trim().slice(0, 280),
+      submittedAt: new Date().toISOString(),
+    },
+  };
+  residents[index] = updated;
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
   return {
     ...updated,
     priority: calculatePriority(updated),
@@ -827,6 +959,13 @@ export async function resetDemoData() {
   };
 }
 
+export function isShelterDataStale(updatedAt, nowMs = Date.now()) {
+  if (!updatedAt) return true;
+  const ts = Date.parse(updatedAt);
+  if (Number.isNaN(ts)) return true;
+  return nowMs - ts > SEVEN_DAYS_MS;
+}
+
 function normalizeShelter(shelter) {
   let openCots = typeof shelter.openCots === 'number' ? shelter.openCots : null;
   let totalCots = typeof shelter.totalCots === 'number' ? shelter.totalCots : null;
@@ -855,6 +994,7 @@ function normalizeShelter(shelter) {
     totalCots: clampedTotal,
     capacityText: `${clampedOpen} of ${clampedTotal} cots available`,
     powerStatus: inferredPower,
+    sidewalkStatus: shelter.sidewalkStatus || 'plowed',
     staffNote:
       shelter.staffNote ||
       'Warm seating, blankets, and drinking water available during cold alerts.',
@@ -912,12 +1052,20 @@ export async function updateShelterStatus(shelterId, updates) {
     nextAmenities = nextAmenities.filter((a) => a !== 'Backup generator');
   }
 
+  if (updates.updatedAt) {
+    const parsedTs = Date.parse(updates.updatedAt);
+    if (Number.isNaN(parsedTs) || parsedTs > Date.now() + 5 * 60 * 1000) {
+      throw new Error('Timestamp cannot be in the future.');
+    }
+  }
+
   const updated = normalizeShelter({
     ...prev,
     ...updates,
     totalCots: nextTotal,
     openCots: nextOpen,
     powerStatus: nextPower,
+    sidewalkStatus: updates.sidewalkStatus || prev.sidewalkStatus || 'plowed',
     amenities: nextAmenities,
     updatedAt: new Date().toISOString(),
   });
@@ -964,6 +1112,7 @@ export async function addShelter(input) {
     openCots,
     totalCots,
     powerStatus,
+    sidewalkStatus: input.sidewalkStatus || 'plowed',
     staffNote:
       String(input.staffNote || '').trim() ||
       'Warm seating, hot drinks, and device charging available.',
@@ -1081,21 +1230,93 @@ export async function requestShelterRide(shelter, residentOverride = null) {
 }
 
 export async function getLargerTextPreference() {
+  const mode = await getFontSizeMode();
+  return mode !== 'default';
+}
+
+export async function setLargerTextPreference(enabled) {
+  await setFontSizeMode(enabled ? 'large' : 'default');
+  return Boolean(enabled);
+}
+
+export async function getFontSizeMode() {
   try {
-    return window.localStorage.getItem(STORAGE_KEYS.LARGER_TEXT) === 'true';
+    const mode = window.localStorage.getItem(STORAGE_KEYS.FONT_SIZE_MODE);
+    if (mode === 'large' || mode === 'xlarge' || mode === 'default') {
+      return mode;
+    }
+    return window.localStorage.getItem(STORAGE_KEYS.LARGER_TEXT) === 'true' ? 'large' : 'default';
+  } catch {
+    return 'default';
+  }
+}
+
+export async function setFontSizeMode(mode) {
+  const normalized = mode === 'xlarge' || mode === 'large' ? mode : 'default';
+  try {
+    window.localStorage.setItem(STORAGE_KEYS.FONT_SIZE_MODE, normalized);
+    window.localStorage.setItem(STORAGE_KEYS.LARGER_TEXT, String(normalized !== 'default'));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return normalized;
+}
+
+export async function getHighContrastPreference() {
+  try {
+    return window.localStorage.getItem(STORAGE_KEYS.HIGH_CONTRAST) === 'true';
   } catch {
     return false;
   }
 }
 
-export async function setLargerTextPreference(enabled) {
+export async function setHighContrastPreference(enabled) {
   const value = Boolean(enabled);
   try {
-    window.localStorage.setItem(STORAGE_KEYS.LARGER_TEXT, String(value));
+    window.localStorage.setItem(STORAGE_KEYS.HIGH_CONTRAST, String(value));
   } catch {
     // Ignore storage quota errors
   }
   return value;
+}
+
+export async function getLanguagePreference() {
+  try {
+    return window.localStorage.getItem(STORAGE_KEYS.LANGUAGE) === 'es' ? 'es' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+export async function setLanguagePreference(lang) {
+  const normalized = lang === 'es' ? 'es' : 'en';
+  try {
+    window.localStorage.setItem(STORAGE_KEYS.LANGUAGE, normalized);
+  } catch {
+    // Ignore storage quota errors
+  }
+  return normalized;
+}
+
+export async function isColdBannerDismissed(bannerKey) {
+  try {
+    const saved = readStorage(STORAGE_KEYS.ALERT_DISMISSED);
+    if (!saved || saved.key !== bannerKey) return false;
+    return Date.now() - Number(saved.dismissedAt || 0) < ALERT_DISMISS_DURATION_MS;
+  } catch {
+    return false;
+  }
+}
+
+export async function dismissColdBanner(bannerKey) {
+  try {
+    writeStorage(STORAGE_KEYS.ALERT_DISMISSED, {
+      key: String(bannerKey || ''),
+      dismissedAt: Date.now(),
+    });
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 export async function getThemePreference() {

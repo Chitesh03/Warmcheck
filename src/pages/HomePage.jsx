@@ -13,12 +13,15 @@ import {
   ThermometerSnowflake,
   UserCheck,
   Wind,
+  X,
 } from 'lucide-react';
 import WeatherRadarMap from '../components/WeatherRadarMap';
 import NearbyAlertsCard from '../components/NearbyAlertsCard';
 import ReadinessQuizCard from '../components/ReadinessQuizCard';
+import { dismissColdBanner, isColdBannerDismissed } from '../services/data';
 import { fetchLocationWeather, formatUSCityDisplay } from '../services/weather';
 import { formatLocationClock } from '../utils/formatTime';
+import { t } from '../utils/i18n';
 
 function getWarningStyles(level, isLight) {
   switch (level) {
@@ -50,11 +53,12 @@ function getWarningStyles(level, isLight) {
   }
 }
 
-export default function HomePage({ location, theme }) {
+export default function HomePage({ location, theme, lang = 'en' }) {
   const [now, setNow] = useState(() => new Date());
   const [weather, setWeather] = useState(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
   const [weatherError, setWeatherError] = useState('');
+  const [bannerDismissed, setBannerDismissed] = useState(false);
 
   const isLight = theme === 'light';
   const orangeCardBorder = isLight ? 'border-amber-600' : 'border-amber-400/80';
@@ -93,11 +97,68 @@ export default function HomePage({ location, theme }) {
     loadWeather();
   }, [loadWeather]);
 
+  const bannerKey = `${locationLabel}:${weather?.warning?.level || 'watch'}`;
+  const isExtremeCold = weather?.warning?.level === 'extreme';
+
+  useEffect(() => {
+    if (!weather?.warning || isExtremeCold) {
+      setBannerDismissed(false);
+      return;
+    }
+    isColdBannerDismissed(bannerKey).then((dismissed) => {
+      setBannerDismissed(dismissed);
+    });
+  }, [bannerKey, isExtremeCold, weather?.warning]);
+
+  async function handleDismissBanner() {
+    if (isExtremeCold) return;
+    setBannerDismissed(true);
+    await dismissColdBanner(bannerKey);
+  }
+
   const clock = formatLocationClock(now, activeTimeZone);
   const warningStyle = getWarningStyles(weather?.warning?.level || 'severe', isLight);
 
   return (
     <div className="space-y-5 xl:space-y-6">
+      {/* Top Cold Weather Alert Banner (auto-dismisses for 4h unless Extreme Cold) */}
+      {weather?.warning && weather.warning.level !== 'mild' && !bannerDismissed && (
+        <div
+          role="region"
+          aria-label="Cold weather alert banner"
+          className={`flex flex-wrap items-start justify-between gap-3 rounded-2xl border-2 px-4 py-3.5 shadow-porch ${
+            isExtremeCold
+              ? isLight
+                ? 'border-red-700 bg-red-50 text-red-950'
+                : 'border-red-400 bg-red-950/65 text-red-50'
+              : isLight
+                ? 'border-amber-600 bg-surface text-ink'
+                : 'border-amber-400 bg-amber-950/45 text-amber-50'
+          }`}
+        >
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`rounded-lg px-2.5 py-0.5 text-xs font-extrabold ${warningStyle.badge}`}>
+                {weather.warning.badge}
+              </span>
+              <span className="text-base font-extrabold">{weather.warning.headline}</span>
+            </div>
+            <p className="text-sm font-semibold">
+              <strong>{t(lang, 'recommendedAction')}:</strong> {weather.warning.advice}
+            </p>
+          </div>
+          {!isExtremeCold && (
+            <button
+              type="button"
+              onClick={handleDismissBanner}
+              className="wc-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-edge bg-surface px-3 py-1.5 text-xs font-extrabold text-ink hover:bg-surface-hover"
+            >
+              <X className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{t(lang, 'dismissAlert')}</span>
+            </button>
+          )}
+        </div>
+      )}
       {/* Above-the-fold grid on laptops (1280px+); single scrollable column on phones & tablets */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-stretch xl:gap-5">
         {/* Left column on laptop: Hero + 911 on top, Local Time + Weather side by side below */}
@@ -111,7 +172,7 @@ export default function HomePage({ location, theme }) {
               id="home-hero-heading"
               className="font-display text-[2rem] font-extrabold leading-tight tracking-tight text-ink xl:text-[2.25rem]"
             >
-              Are you warm and safe?
+              {t(lang, 'heroHeading')}
             </h1>
 
             {/* Three primary action buttons */}
@@ -121,7 +182,7 @@ export default function HomePage({ location, theme }) {
                 className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl bg-amber-400 px-4 py-3 text-center text-[1.25rem] font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
               >
                 <UserCheck className="h-6 w-6 shrink-0" aria-hidden="true" />
-                <span>Check in</span>
+                <span>{t(lang, 'checkInCta')}</span>
               </Link>
 
               <Link
@@ -131,7 +192,7 @@ export default function HomePage({ location, theme }) {
                 }`}
               >
                 <Building2 className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
-                <span className="leading-snug">Find a warm shelter</span>
+                <span className="leading-snug">{t(lang, 'findShelterCta')}</span>
               </Link>
 
               <Link
@@ -141,7 +202,7 @@ export default function HomePage({ location, theme }) {
                 }`}
               >
                 <ShieldAlert className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
-                <span>Help a neighbor</span>
+                <span>{t(lang, 'helpNeighborCta')}</span>
               </Link>
             </div>
 
@@ -152,7 +213,7 @@ export default function HomePage({ location, theme }) {
                 className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-3 rounded-2xl border-2 border-red-300/70 bg-red-600 px-5 py-3 text-center text-[1.25rem] font-extrabold text-white hover:bg-red-500"
               >
                 <PhoneCall className="h-6 w-6 shrink-0" aria-hidden="true" />
-                <span>Emergency: Call 911</span>
+                <span>{t(lang, 'emergency911')}</span>
               </a>
             </div>
           </section>

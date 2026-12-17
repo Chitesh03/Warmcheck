@@ -187,13 +187,33 @@ export async function getVolunteerSession() {
   }
 }
 
-export async function signUpVolunteer({ fullName, age, email, phone, password, confirmPassword }) {
+export function getMaskedPhoneDisplay(rawPhone) {
+  const digits = extractUSPhoneDigits(rawPhone);
+  if (!digits) return 'WarmCheck Relay Active';
+  return `(***) ***-${digits.slice(6)}`;
+}
+
+export async function signUpVolunteer({
+  fullName,
+  age,
+  email,
+  phone,
+  password,
+  confirmPassword,
+  waiverAccepted,
+  emergencyContactName = '',
+  emergencyContactPhone = '',
+  availabilityHours = 'Flexible',
+}) {
   const displayName = cleanDisplayName(fullName);
   const normalizedName = normalizeVolunteerName(displayName);
   const ageText = String(age ?? '').trim();
   const cleanEmail = String(email || '').trim().toLowerCase();
   const rawPassword = String(password || '');
   const rawConfirm = String(confirmPassword || '');
+  const cleanEmergencyName = cleanDisplayName(emergencyContactName);
+  const rawEmergencyPhone = String(emergencyContactPhone || '').trim();
+  const cleanAvailability = String(availabilityHours || 'Flexible').trim();
 
   if (!displayName) {
     const error = new Error('Please enter your full name.');
@@ -239,6 +259,23 @@ export async function signUpVolunteer({ fullName, age, email, phone, password, c
     throw error;
   }
 
+  let parsedEmergencyPhone = null;
+  if (rawEmergencyPhone) {
+    try {
+      parsedEmergencyPhone = formatAndValidateUSPhone(rawEmergencyPhone);
+    } catch (err) {
+      const error = new Error(err.message);
+      error.field = 'emergencyContactPhone';
+      throw error;
+    }
+  }
+
+  if (waiverAccepted === false) {
+    const error = new Error('Please accept the Volunteer Safety Waiver to continue.');
+    error.field = 'waiver';
+    throw error;
+  }
+
   const accounts = readAccounts();
 
   if (accounts.some((acc) => String(acc.email || '').toLowerCase() === cleanEmail)) {
@@ -269,6 +306,10 @@ export async function signUpVolunteer({ fullName, age, email, phone, password, c
     email: cleanEmail,
     phone: parsedPhone.formatted,
     phoneDigits: parsedPhone.digits,
+    emergencyContactName: cleanEmergencyName,
+    emergencyContactPhone: parsedEmergencyPhone ? parsedEmergencyPhone.formatted : '',
+    availabilityHours: cleanAvailability,
+    waiverAcceptedAt: new Date().toISOString(),
     passwordSalt: saltHex,
     passwordHash: hashHex,
     createdAt: new Date().toISOString(),

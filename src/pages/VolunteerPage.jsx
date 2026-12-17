@@ -44,6 +44,10 @@ export default function VolunteerPage({ location, theme }) {
   const [signupPhone, setSignupPhone] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [signupConfirm, setSignupConfirm] = useState('');
+  const [signupEmergencyName, setSignupEmergencyName] = useState('');
+  const [signupEmergencyPhone, setSignupEmergencyPhone] = useState('');
+  const [signupAvailability, setSignupAvailability] = useState('Daytime & Evenings (8 AM – 9 PM)');
+  const [signupWaiver, setSignupWaiver] = useState(false);
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [showSignupConfirm, setShowSignupConfirm] = useState(false);
 
@@ -162,6 +166,18 @@ export default function VolunteerPage({ location, theme }) {
       nextErrors.confirmPassword = 'Passwords do not match.';
     }
 
+    if (signupEmergencyPhone.trim()) {
+      try {
+        formatAndValidateUSPhone(signupEmergencyPhone);
+      } catch (err) {
+        nextErrors.emergencyContactPhone = err.message;
+      }
+    }
+
+    if (!signupWaiver) {
+      nextErrors.waiver = 'Please accept the Volunteer Safety Waiver to continue.';
+    }
+
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
       setFormError('');
@@ -180,6 +196,10 @@ export default function VolunteerPage({ location, theme }) {
         phone: signupPhone,
         password: signupPassword,
         confirmPassword: signupConfirm,
+        waiverAccepted: signupWaiver,
+        emergencyContactName: signupEmergencyName,
+        emergencyContactPhone: signupEmergencyPhone,
+        availabilityHours: signupAvailability,
       });
       setSignupPassword('');
       setSignupConfirm('');
@@ -207,6 +227,9 @@ export default function VolunteerPage({ location, theme }) {
     setSignupPhone('');
     setSignupPassword('');
     setSignupConfirm('');
+    setSignupEmergencyName('');
+    setSignupEmergencyPhone('');
+    setSignupWaiver(false);
     setFieldErrors({});
     setFormError('');
   }
@@ -636,6 +659,116 @@ export default function VolunteerPage({ location, theme }) {
                   className={`mt-2 text-base font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}
                 >
                   {fieldErrors.confirmPassword}
+                </p>
+              )}
+            </div>
+
+            {/* Optional Volunteer Details & Required Liability Waiver */}
+            <div className="space-y-3 rounded-xl border border-edge-subtle bg-canvas p-4">
+              <p className="text-base font-bold text-ink">
+                Availability &amp; emergency contact (optional)
+              </p>
+
+              <div>
+                <label htmlFor="signup-availability" className="block text-sm font-bold text-ink">
+                  Typical availability hours
+                </label>
+                <select
+                  id="signup-availability"
+                  value={signupAvailability}
+                  onChange={(e) => setSignupAvailability(e.target.value)}
+                  className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-edge bg-surface px-3.5 py-2 text-base font-bold text-ink"
+                >
+                  <option value="Mornings (7 AM – 12 PM)">Mornings (7 AM – 12 PM)</option>
+                  <option value="Daytime & Evenings (8 AM – 9 PM)">
+                    Daytime &amp; Evenings (8 AM – 9 PM)
+                  </option>
+                  <option value="Evenings & Overnight (5 PM – 11 PM)">
+                    Evenings &amp; Overnight (5 PM – 11 PM)
+                  </option>
+                  <option value="Flexible / Cold Alerts Only">Flexible / Cold Alerts Only</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="signup-ec-name" className="block text-sm font-bold text-ink">
+                    Emergency contact name
+                  </label>
+                  <input
+                    id="signup-ec-name"
+                    type="text"
+                    value={signupEmergencyName}
+                    onChange={(e) => setSignupEmergencyName(e.target.value)}
+                    placeholder="e.g. Morgan Taylor"
+                    className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-edge bg-surface px-3.5 py-2 text-base text-ink placeholder:text-ink-muted"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="signup-ec-phone" className="block text-sm font-bold text-ink">
+                    Emergency contact phone
+                  </label>
+                  <input
+                    id="signup-ec-phone"
+                    type="tel"
+                    value={signupEmergencyPhone}
+                    onChange={(e) => {
+                      setSignupEmergencyPhone(e.target.value);
+                      if (fieldErrors.emergencyContactPhone) {
+                        setFieldErrors((prev) => ({ ...prev, emergencyContactPhone: '' }));
+                      }
+                    }}
+                    placeholder="(212) 555-0123"
+                    aria-invalid={Boolean(fieldErrors.emergencyContactPhone)}
+                    className={`mt-1 min-h-[48px] w-full rounded-xl border-2 bg-surface px-3.5 py-2 text-base text-ink placeholder:text-ink-muted ${
+                      fieldErrors.emergencyContactPhone ? 'border-red-600' : 'border-edge'
+                    }`}
+                  />
+                  {fieldErrors.emergencyContactPhone && (
+                    <p
+                      role="alert"
+                      className={`mt-1 text-sm font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}
+                    >
+                      {fieldErrors.emergencyContactPhone}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="signup-waiver"
+                className={`flex min-h-[56px] cursor-pointer items-start gap-3 rounded-xl border-2 p-3.5 ${
+                  fieldErrors.waiver
+                    ? 'border-red-600 bg-red-500/10'
+                    : signupWaiver
+                      ? 'border-amber-500 bg-amber-500/10'
+                      : 'border-edge bg-canvas'
+                }`}
+              >
+                <input
+                  id="signup-waiver"
+                  type="checkbox"
+                  checked={signupWaiver}
+                  onChange={(e) => {
+                    setSignupWaiver(e.target.checked);
+                    if (fieldErrors.waiver) setFieldErrors((prev) => ({ ...prev, waiver: '' }));
+                  }}
+                  className="mt-1 h-5 w-5 shrink-0 accent-amber-500"
+                />
+                <span className="text-sm font-bold text-ink">
+                  <strong>Volunteer Safety Waiver (required):</strong> I confirm I am 18+, will call
+                  911 for medical or safety emergencies, will never handle resident cash or
+                  medications, and will keep neighbor addresses confidential.
+                </span>
+              </label>
+              {fieldErrors.waiver && (
+                <p
+                  role="alert"
+                  className={`mt-2 text-base font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}
+                >
+                  {fieldErrors.waiver}
                 </p>
               )}
             </div>

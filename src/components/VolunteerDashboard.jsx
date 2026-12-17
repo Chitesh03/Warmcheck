@@ -18,12 +18,14 @@ import {
   UserCheck,
 } from 'lucide-react';
 import {
+  claimCaseForVolunteer,
   getResidents,
   markCaseContacted,
   markCaseResolved,
   resetDemoData,
   simulateMissedCheckIn,
 } from '../services/data';
+import { getMaskedPhoneDisplay } from '../services/auth';
 import { formatLocationDateTime } from '../utils/formatTime';
 
 const EMERGENCY_PIN_META = {
@@ -246,6 +248,17 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
     [residents, selectedResidentId]
   );
 
+  async function handleClaimCase(residentId) {
+    setBusyId(residentId);
+    setBannerMsg('');
+    try {
+      await claimCaseForVolunteer(residentId, session?.name || 'Volunteer');
+      await loadResidents();
+    } finally {
+      setBusyId('');
+    }
+  }
+
   async function handleContacted(residentId) {
     setBusyId(residentId);
     setBannerMsg('');
@@ -314,6 +327,11 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
   const missedCount = residents.filter((r) => r.status === 'missed').length;
   const dueCount = residents.filter((r) => r.status === 'due').length;
   const safeCount = residents.filter((r) => r.status === 'safe').length;
+  const assignedCount = residents.filter(
+    (r) =>
+      r.status !== 'safe' &&
+      (r.volunteerStatus === 'assigned' || r.volunteerStatus === 'contacted')
+  ).length;
   const touchInteractive = !isTouchDevice || mapUnlocked;
 
   return (
@@ -332,6 +350,12 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
               </span>
               <span className="rounded-full border border-amber-500/60 bg-amber-500/15 px-3 py-1 text-sm font-bold text-accent-text">
                 Demo data · {cityLabel}
+              </span>
+              <span className="rounded-full border border-edge bg-canvas px-3 py-1 text-sm font-bold text-ink">
+                Active cases: {assignedCount} / 3 capacity
+              </span>
+              <span className="rounded-full border border-edge bg-canvas px-3 py-1 text-sm font-bold text-ink-muted">
+                Relay mask: {getMaskedPhoneDisplay(session?.phone)}
               </span>
             </div>
 
@@ -687,14 +711,41 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
 
                     <p className="mt-2 text-sm font-bold text-ink-muted">
                       Updated: {timeText}
+                      {resident.volunteerStatus === 'assigned' &&
+                        ` · Assigned${resident.assignedTo ? ` (${resident.assignedTo})` : ''}`}
                       {resident.volunteerStatus === 'contacted' && ' · Contacted'}
                       {resident.volunteerStatus === 'resolved' && ' · Resolved'}
                     </p>
+                    {isHelp &&
+                      resident.volunteerStatus === 'none' &&
+                      resident.helpRequest?.requestedAt &&
+                      Date.now() - Date.parse(resident.helpRequest.requestedAt) >
+                        10 * 60 * 1000 && (
+                        <p className="mt-1 inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-0.5 text-xs font-extrabold text-white">
+                          <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Over 10 min unassigned — priority broadcast</span>
+                        </p>
+                      )}
                   </button>
 
                   {/* Volunteer action buttons (never trigger map zoom) */}
                   {resident.status !== 'safe' && (
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-edge-subtle pt-3">
+                      {resident.volunteerStatus === 'none' && (
+                        <button
+                          type="button"
+                          disabled={busyId === resident.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleClaimCase(resident.id);
+                          }}
+                          className="wc-btn inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border-2 border-sky-500/80 bg-surface px-3.5 py-2 text-base font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
+                        >
+                          <UserCheck className="h-4 w-4 text-ink" aria-hidden="true" />
+                          <span>Claim case</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         disabled={busyId === resident.id || resident.volunteerStatus === 'contacted'}

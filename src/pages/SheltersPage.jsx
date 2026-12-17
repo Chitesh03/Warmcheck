@@ -11,6 +11,7 @@ import {
   Car,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Hand,
   List,
   Lock,
@@ -22,6 +23,7 @@ import {
   Phone,
   Plus,
   Search,
+  Snowflake,
   Sparkles,
   Utensils,
   X,
@@ -36,6 +38,7 @@ import {
   getCurrentResident,
   getShelterHolds,
   getShelters,
+  isShelterDataStale,
   requestShelterRide,
   reserveShelterCot,
   updateShelterStatus,
@@ -161,6 +164,7 @@ export default function SheltersPage({ location, theme }) {
 
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [mapUnlocked, setMapUnlocked] = useState(false);
+  const [showRadarLayer, setShowRadarLayer] = useState(false);
 
   // Add Shelter Modal
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -171,6 +175,7 @@ export default function SheltersPage({ location, theme }) {
   const [newPhone, setNewPhone] = useState('(555) 015-2020');
   const [newHours, setNewHours] = useState('Open 24 hours during Cold Alerts');
   const [newPower, setNewPower] = useState('generator');
+  const [newSidewalk, setNewSidewalk] = useState('plowed');
   const [newNote, setNewNote] = useState(
     'Heated community room, warm drinks, and phone charging available.'
   );
@@ -414,6 +419,7 @@ export default function SheltersPage({ location, theme }) {
         phone: newPhone.trim(),
         hours: newHours.trim(),
         powerStatus: newPower,
+        sidewalkStatus: newSidewalk,
         staffNote: newNote.trim(),
         amenities: newAmenities,
       });
@@ -737,6 +743,19 @@ export default function SheltersPage({ location, theme }) {
                               Closest Open
                             </span>
                           )}
+                          {isShelterDataStale(shelter.updatedAt) && (
+                            <span
+                              role="status"
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-xs font-extrabold ${
+                                isLight
+                                  ? 'border-amber-700 bg-amber-100 text-amber-950'
+                                  : 'border-amber-400 bg-amber-950/70 text-amber-200'
+                              }`}
+                            >
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Data &gt; 7 days old — call ahead</span>
+                            </span>
+                          )}
                         </div>
                         <p className="mt-1 text-base text-ink-muted">
                           {shelter.address} · <strong className="text-ink">{shelter.area}</strong> ·{' '}
@@ -785,6 +804,30 @@ export default function SheltersPage({ location, theme }) {
                           : shelter.powerStatus === 'grid'
                             ? 'City power on'
                             : 'Power offline'}
+                      </span>
+
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-extrabold ${
+                          shelter.sidewalkStatus === 'icy'
+                            ? isLight
+                              ? 'border-red-700 bg-red-50 text-red-900'
+                              : 'border-red-400/70 bg-red-950/50 text-red-200'
+                            : shelter.sidewalkStatus === 'unplowed'
+                              ? isLight
+                                ? 'border-amber-700 bg-amber-50 text-amber-950'
+                                : 'border-amber-400/70 bg-amber-950/50 text-amber-200'
+                              : 'border-emerald-500/60 bg-emerald-500/15 text-ink'
+                        }`}
+                      >
+                        <Snowflake className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          Sidewalks:{' '}
+                          {shelter.sidewalkStatus === 'icy'
+                            ? 'Icy / Hazardous'
+                            : shelter.sidewalkStatus === 'unplowed'
+                              ? 'Unplowed'
+                              : 'Plowed & Clear'}
+                        </span>
                       </span>
                     </div>
 
@@ -881,6 +924,17 @@ export default function SheltersPage({ location, theme }) {
                         <span>Show on map</span>
                       </button>
 
+                      <a
+                        href={`https://www.google.com/maps/dir/?api=1&destination=${shelter.lat},${shelter.lng}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="wc-btn inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-edge bg-canvas px-4 py-2 text-sm font-bold text-sky-link hover:border-sky-400 hover:bg-surface-hover"
+                      >
+                        <Navigation className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>Get directions</span>
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      </a>
+
                       <button
                         type="button"
                         onClick={() => setEditingShelterId(isEditing ? null : shelter.id)}
@@ -929,7 +983,7 @@ export default function SheltersPage({ location, theme }) {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                           <div>
                             <label className="mb-1 block text-xs font-bold text-ink-muted">
                               Power status
@@ -946,6 +1000,25 @@ export default function SheltersPage({ location, theme }) {
                               <option value="generator">Backup generator active</option>
                               <option value="grid">City power on</option>
                               <option value="offline">Power offline</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="mb-1 block text-xs font-bold text-ink-muted">
+                              Sidewalk route status
+                            </label>
+                            <select
+                              value={shelter.sidewalkStatus || 'plowed'}
+                              onChange={(e) =>
+                                handleStaffUpdate(shelter.id, {
+                                  sidewalkStatus: e.target.value,
+                                })
+                              }
+                              className="min-h-[44px] w-full rounded-xl border-2 border-edge bg-surface px-3 py-2 text-sm font-bold text-ink"
+                            >
+                              <option value="plowed">Plowed &amp; Clear</option>
+                              <option value="unplowed">Unplowed / Snowy</option>
+                              <option value="icy">Icy / Hazardous</option>
                             </select>
                           </div>
 
@@ -1015,11 +1088,26 @@ export default function SheltersPage({ location, theme }) {
                     Shelter Map
                   </h2>
                   <p className="text-sm text-ink-muted">
-                    Tap any pin to see open cots and phone number
+                    Tap any pin to see open cots, sidewalk status, and directions
                   </p>
                 </div>
 
-                {isTouchDevice && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowRadarLayer((prev) => !prev)}
+                    aria-pressed={showRadarLayer}
+                    className={`wc-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold ${
+                      showRadarLayer
+                        ? 'border-sky-500 bg-sky-500/20 text-ink'
+                        : 'border-edge bg-canvas text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    <Snowflake className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{showRadarLayer ? 'Radar: On' : 'Weather radar'}</span>
+                  </button>
+
+                  {isTouchDevice && (
                   <button
                     type="button"
                     onClick={() => setMapUnlocked((prev) => !prev)}
@@ -1041,8 +1129,9 @@ export default function SheltersPage({ location, theme }) {
                         <span>Move map</span>
                       </>
                     )}
-                  </button>
-                )}
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="relative z-0 isolate overflow-hidden rounded-2xl border-2 border-edge bg-canvas h-[380px] sm:h-[460px]">
@@ -1066,6 +1155,14 @@ export default function SheltersPage({ location, theme }) {
                     url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     className="osm-base-tiles"
                   />
+
+                  {showRadarLayer && (
+                    <TileLayer
+                      attribution="Radar: Iowa Environmental Mesonet"
+                      url="https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png"
+                      opacity={0.55}
+                    />
+                  )}
 
                   {/* Current User / City Marker */}
                   <Marker position={[userLat, userLng]} icon={userPinIcon}>
@@ -1099,8 +1196,24 @@ export default function SheltersPage({ location, theme }) {
                               ? 'Power offline'
                               : shelter.capacityText}
                           </div>
+                          <div className="text-xs font-semibold">
+                            Sidewalks:{' '}
+                            {shelter.sidewalkStatus === 'icy'
+                              ? 'Icy / Hazardous'
+                              : shelter.sidewalkStatus === 'unplowed'
+                                ? 'Unplowed'
+                                : 'Plowed & Clear'}
+                          </div>
                           <div className="text-xs">{shelter.address}</div>
                           <div className="text-xs font-bold">{shelter.phone}</div>
+                          <a
+                            href={`https://www.google.com/maps/dir/?api=1&destination=${shelter.lat},${shelter.lng}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1 inline-block text-xs font-extrabold text-sky-700 underline"
+                          >
+                            Get directions
+                          </a>
                         </div>
                       </Popup>
                     </Marker>
@@ -1261,6 +1374,21 @@ export default function SheltersPage({ location, theme }) {
                   >
                     <option value="generator">Backup generator</option>
                     <option value="grid">City power</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-sm font-bold text-ink">
+                    Sidewalk route status
+                  </label>
+                  <select
+                    value={newSidewalk}
+                    onChange={(e) => setNewSidewalk(e.target.value)}
+                    className="min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas px-3.5 py-2 text-base font-bold text-ink"
+                  >
+                    <option value="plowed">Plowed &amp; Clear</option>
+                    <option value="unplowed">Unplowed / Snowy</option>
+                    <option value="icy">Icy / Hazardous</option>
                   </select>
                 </div>
 

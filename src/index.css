@@ -44,6 +44,49 @@
     font-size: 19px;
   }
 
+  html.xl-text {
+    font-size: 22px;
+  }
+
+  /* High-Contrast Mode overrides */
+  html[data-contrast='high'][data-theme='dark'] {
+    --wc-canvas: 0 0 0;
+    --wc-surface: 10 10 10;
+    --wc-surface-alt: 18 18 18;
+    --wc-surface-hover: 38 38 38;
+    --wc-border: 255 255 255;
+    --wc-border-subtle: 212 212 212;
+    --wc-ink: 255 255 255;
+    --wc-ink-muted: 245 245 245;
+    --wc-accent-text: 253 224 71;
+    --wc-sky-text: 125 211 252;
+    --wc-shadow-porch: none;
+  }
+
+  html[data-contrast='high'][data-theme='light'] {
+    --wc-canvas: 255 255 255;
+    --wc-surface: 255 255 255;
+    --wc-surface-alt: 245 245 245;
+    --wc-surface-hover: 229 229 229;
+    --wc-border: 0 0 0;
+    --wc-border-subtle: 38 38 38;
+    --wc-ink: 0 0 0;
+    --wc-ink-muted: 23 23 23;
+    --wc-accent-text: 146 64 14;
+    --wc-sky-text: 3 105 161;
+    --wc-shadow-porch: none;
+  }
+
+  html[data-contrast='high'] .porch-ambient {
+    background-image: none;
+  }
+
+  html[data-contrast='high'] header,
+  html[data-contrast='high'] nav {
+    background-color: rgb(var(--wc-surface)) !important;
+    backdrop-filter: none !important;
+  }
+
   body {
     min-height: 100vh;
     background-color: rgb(var(--wc-canvas));

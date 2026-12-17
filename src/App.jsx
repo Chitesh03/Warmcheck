@@ -9,11 +9,15 @@ import VolunteerPage from './pages/VolunteerPage';
 import SheltersPage from './pages/SheltersPage';
 import ComingSoonPage from './pages/ComingSoonPage';
 import {
-  getLargerTextPreference,
+  getFontSizeMode,
+  getHighContrastPreference,
+  getLanguagePreference,
   getSavedLocation,
   getThemePreference,
   saveLocation,
-  setLargerTextPreference,
+  setFontSizeMode,
+  setHighContrastPreference,
+  setLanguagePreference,
   setThemePreference,
 } from './services/data';
 import { fetchTimezoneForCoords } from './services/weather';
@@ -45,13 +49,31 @@ export default function App() {
   const [location, setLocation] = useState(null);
   const [loadingLocation, setLoadingLocation] = useState(true);
   const [isChangingLocation, setIsChangingLocation] = useState(false);
-  const [largerText, setLargerText] = useState(false);
+  const [fontSizeMode, setFontSizeModeState] = useState('default');
+  const [highContrast, setHighContrastState] = useState(false);
+  const [lang, setLangState] = useState('en');
   const [theme, setTheme] = useState('dark');
+  const largerText = fontSizeMode !== 'default';
+
+  function applyFontClasses(mode) {
+    document.documentElement.classList.toggle('larger-text', mode === 'large');
+    document.documentElement.classList.toggle('xl-text', mode === 'xlarge');
+  }
 
   useEffect(() => {
-    getLargerTextPreference().then((enabled) => {
-      setLargerText(enabled);
-      document.documentElement.classList.toggle('larger-text', enabled);
+    getFontSizeMode().then((mode) => {
+      setFontSizeModeState(mode);
+      applyFontClasses(mode);
+    });
+
+    getHighContrastPreference().then((enabled) => {
+      setHighContrastState(enabled);
+      document.documentElement.setAttribute('data-contrast', enabled ? 'high' : 'standard');
+    });
+
+    getLanguagePreference().then((savedLang) => {
+      setLangState(savedLang);
+      document.documentElement.setAttribute('lang', savedLang);
     });
 
     getThemePreference().then((savedTheme) => {
@@ -92,10 +114,29 @@ export default function App() {
   }, []);
 
   async function handleToggleLargerText() {
-    const next = !largerText;
-    setLargerText(next);
-    document.documentElement.classList.toggle('larger-text', next);
-    await setLargerTextPreference(next);
+    const nextMode =
+      fontSizeMode === 'default'
+        ? 'large'
+        : fontSizeMode === 'large'
+          ? 'xlarge'
+          : 'default';
+    setFontSizeModeState(nextMode);
+    applyFontClasses(nextMode);
+    await setFontSizeMode(nextMode);
+  }
+
+  async function handleToggleHighContrast() {
+    const next = !highContrast;
+    setHighContrastState(next);
+    document.documentElement.setAttribute('data-contrast', next ? 'high' : 'standard');
+    await setHighContrastPreference(next);
+  }
+
+  async function handleToggleLanguage() {
+    const next = lang === 'en' ? 'es' : 'en';
+    setLangState(next);
+    document.documentElement.setAttribute('lang', next);
+    await setLanguagePreference(next);
   }
 
   async function handleToggleTheme() {
@@ -140,27 +181,37 @@ export default function App() {
         location={location}
         onChangeLocation={() => setIsChangingLocation(true)}
         largerText={largerText}
+        fontSizeMode={fontSizeMode}
         onToggleLargerText={handleToggleLargerText}
+        highContrast={highContrast}
+        onToggleHighContrast={handleToggleHighContrast}
+        lang={lang}
+        onToggleLanguage={handleToggleLanguage}
         theme={theme}
         onToggleTheme={handleToggleTheme}
       >
         <Routes>
           <Route
             path="/"
-            element={<HomePage location={location} largerText={largerText} theme={theme} />}
+            element={
+              <HomePage location={location} largerText={largerText} theme={theme} lang={lang} />
+            }
           />
           <Route
             path="/forecast"
-            element={<ForecastPage location={location} theme={theme} />}
+            element={<ForecastPage location={location} theme={theme} lang={lang} />}
           />
-          <Route path="/resident" element={<ResidentPage location={location} theme={theme} />} />
+          <Route
+            path="/resident"
+            element={<ResidentPage location={location} theme={theme} lang={lang} />}
+          />
           <Route
             path="/volunteer"
-            element={<VolunteerPage location={location} theme={theme} />}
+            element={<VolunteerPage location={location} theme={theme} lang={lang} />}
           />
           <Route
             path="/shelters"
-            element={<SheltersPage location={location} theme={theme} />}
+            element={<SheltersPage location={location} theme={theme} lang={lang} />}
           />
         </Routes>
       </Layout>
