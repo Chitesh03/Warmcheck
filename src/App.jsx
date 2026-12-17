@@ -6,6 +6,7 @@ import HomePage from './pages/HomePage';
 import ForecastPage from './pages/ForecastPage';
 import ResidentPage from './pages/ResidentPage';
 import VolunteerPage from './pages/VolunteerPage';
+import SheltersPage from './pages/SheltersPage';
 import ComingSoonPage from './pages/ComingSoonPage';
 import {
   getLargerTextPreference,
@@ -159,12 +160,7 @@ export default function App() {
           />
           <Route
             path="/shelters"
-            element={
-              <ComingSoonPage
-                title="Warming Shelters"
-                description={`Ready for Phase 2: warming shelter map and accessible cards around ${location.displayName}.`}
-              />
-            }
+            element={<SheltersPage location={location} theme={theme} />}
           />
         </Routes>
       </Layout>

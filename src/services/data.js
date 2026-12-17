@@ -6,6 +6,7 @@ const STORAGE_KEYS = {
   CURRENT_RESIDENT_ID: 'warmcheck_current_resident_id_v1',
   LARGER_TEXT: 'warmcheck_larger_text_v1',
   THEME: 'warmcheck_theme_v1',
+  SHELTER_HOLDS: 'warmcheck_shelter_holds_v1',
 };
 
 const CHECKIN_INTERVAL_HOURS = 12;
@@ -287,7 +288,10 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
       dLat: 0.006,
       dLng: 0.005,
       hours: 'Open 24 hours during Cold Alerts',
-      capacityText: '42 of 60 cots available',
+      openCots: 42,
+      totalCots: 60,
+      powerStatus: 'generator',
+      staffNote: 'Hot soup, warm tea, and medical charging stations open on ground floor.',
       phone: '(555) 014-1200',
       amenities: ['Backup generator', 'Wheelchair accessible', 'Hot soup & tea', 'Medical charging'],
     },
@@ -299,7 +303,10 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
       dLat: 0.024,
       dLng: -0.021,
       hours: 'Open 24 hours during Cold Alerts',
-      capacityText: '18 of 35 cots available',
+      openCots: 18,
+      totalCots: 35,
+      powerStatus: 'generator',
+      staffNote: 'Extra winter coats and blankets available; pets welcome in quiet annex.',
       phone: '(555) 018-4410',
       amenities: ['Backup generator', 'Wheelchair accessible', 'Blankets & warm coats', 'Pet-friendly area'],
     },
@@ -311,7 +318,10 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
       dLat: 0.031,
       dLng: 0.015,
       hours: '6:00 PM – 10:00 AM & Cold Snap Days',
-      capacityText: '24 of 45 cots available',
+      openCots: 24,
+      totalCots: 45,
+      powerStatus: 'grid',
+      staffNote: 'Quiet senior seating room with nurse check-ins and oxygen outlet access.',
       phone: '(555) 016-2890',
       amenities: ['Wheelchair accessible', 'Hot meals', 'Medical charging', 'Quiet senior room'],
     },
@@ -323,11 +333,31 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
       dLat: -0.029,
       dLng: -0.011,
       hours: 'Open 24 hours during Cold Alerts',
-      capacityText: '29 of 50 cots available',
+      openCots: 29,
+      totalCots: 50,
+      powerStatus: 'generator',
+      staffNote: 'Hot breakfast and dinner served; volunteer shuttle loops every 45 min.',
       phone: '(555) 019-9300',
       amenities: ['Backup generator', 'Hot breakfast & dinner', 'Medical charging', 'Volunteer shuttle'],
     },
+    {
+      id: 'shelter-demo-5',
+      name: 'Oakwood Senior Warm Hall',
+      area: 'Oakwood',
+      street: '415 Maple Terrace',
+      dLat: -0.019,
+      dLng: -0.025,
+      hours: 'Open 7:00 AM – 11:00 PM & Overnight Alerts',
+      openCots: 4,
+      totalCots: 20,
+      powerStatus: 'grid',
+      staffNote: 'Step-free entrance; almost full tonight — call ahead or check Central Warming.',
+      phone: '(555) 017-6620',
+      amenities: ['Wheelchair accessible', 'Quiet senior room', 'Hot soup & tea', 'Blankets & warm coats'],
+    },
   ];
+
+  const updatedAt = hoursFromNow(-0.2);
 
   return shelterTemplates.map((item) => ({
     id: item.id,
@@ -337,7 +367,12 @@ function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') 
     lat: Number((centerLat + item.dLat).toFixed(5)),
     lng: Number((centerLng + item.dLng).toFixed(5)),
     hours: item.hours,
-    capacityText: item.capacityText,
+    openCots: item.openCots,
+    totalCots: item.totalCots,
+    capacityText: `${item.openCots} of ${item.totalCots} cots available`,
+    powerStatus: item.powerStatus,
+    staffNote: item.staffNote,
+    updatedAt,
     phone: item.phone,
     amenities: item.amenities,
     isDemo: true,
@@ -363,6 +398,7 @@ function clearLocationStorage() {
   window.localStorage.removeItem(STORAGE_KEYS.RESIDENTS);
   window.localStorage.removeItem(STORAGE_KEYS.SHELTERS);
   window.localStorage.removeItem(STORAGE_KEYS.CURRENT_RESIDENT_ID);
+  window.localStorage.removeItem(STORAGE_KEYS.SHELTER_HOLDS);
 }
 
 function getActiveAnchor() {
@@ -782,17 +818,266 @@ export async function resetDemoData() {
   window.localStorage.removeItem(STORAGE_KEYS.CURRENT_RESIDENT_ID);
   window.localStorage.removeItem(STORAGE_KEYS.RESIDENTS);
   window.localStorage.removeItem(STORAGE_KEYS.SHELTERS);
+  window.localStorage.removeItem(STORAGE_KEYS.SHELTER_HOLDS);
   const { shelters } = seedDemoForLocation(activeLoc);
 
   return {
     residents: await getResidents(),
-    shelters,
+    shelters: shelters.map(normalizeShelter),
   };
+}
+
+function normalizeShelter(shelter) {
+  let openCots = typeof shelter.openCots === 'number' ? shelter.openCots : null;
+  let totalCots = typeof shelter.totalCots === 'number' ? shelter.totalCots : null;
+
+  if (openCots === null || totalCots === null) {
+    const match = String(shelter.capacityText || '').match(/(\d+)\s+of\s+(\d+)/i);
+    if (match) {
+      openCots = Number(match[1]);
+      totalCots = Number(match[2]);
+    } else {
+      openCots = 20;
+      totalCots = 40;
+    }
+  }
+
+  const clampedTotal = Math.max(1, totalCots);
+  const clampedOpen = Math.max(0, Math.min(clampedTotal, openCots));
+  const amenities = Array.isArray(shelter.amenities) ? shelter.amenities : [];
+  const inferredPower =
+    shelter.powerStatus ||
+    (amenities.some((a) => /generator/i.test(a)) ? 'generator' : 'grid');
+
+  return {
+    ...shelter,
+    openCots: clampedOpen,
+    totalCots: clampedTotal,
+    capacityText: `${clampedOpen} of ${clampedTotal} cots available`,
+    powerStatus: inferredPower,
+    staffNote:
+      shelter.staffNote ||
+      'Warm seating, blankets, and drinking water available during cold alerts.',
+    updatedAt: shelter.updatedAt || new Date().toISOString(),
+    amenities,
+  };
+}
+
+export function calculateDistanceMiles(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 3958.8; // Earth radius in miles
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c * 10) / 10;
 }
 
 export async function getShelters() {
   const { shelters } = ensureInitialized();
-  return shelters;
+  return shelters.map(normalizeShelter);
+}
+
+export async function updateShelterStatus(shelterId, updates) {
+  const { shelters } = ensureInitialized();
+  const normalizedList = shelters.map(normalizeShelter);
+  const index = normalizedList.findIndex((s) => s.id === shelterId);
+  if (index === -1) {
+    throw new Error('Shelter not found.');
+  }
+
+  const prev = normalizedList[index];
+  const nextTotal =
+    typeof updates.totalCots === 'number'
+      ? Math.max(1, updates.totalCots)
+      : prev.totalCots;
+  const nextOpen =
+    typeof updates.openCots === 'number'
+      ? Math.max(0, Math.min(nextTotal, updates.openCots))
+      : Math.min(nextTotal, prev.openCots);
+
+  const nextPower = updates.powerStatus || prev.powerStatus;
+  let nextAmenities = Array.isArray(updates.amenities)
+    ? updates.amenities
+    : prev.amenities;
+
+  if (nextPower === 'generator' && !nextAmenities.includes('Backup generator')) {
+    nextAmenities = ['Backup generator', ...nextAmenities];
+  } else if (nextPower !== 'generator') {
+    nextAmenities = nextAmenities.filter((a) => a !== 'Backup generator');
+  }
+
+  const updated = normalizeShelter({
+    ...prev,
+    ...updates,
+    totalCots: nextTotal,
+    openCots: nextOpen,
+    powerStatus: nextPower,
+    amenities: nextAmenities,
+    updatedAt: new Date().toISOString(),
+  });
+
+  normalizedList[index] = updated;
+  writeStorage(STORAGE_KEYS.SHELTERS, normalizedList);
+  return updated;
+}
+
+export async function addShelter(input) {
+  const activeLoc = getActiveAnchor();
+  if (!activeLoc) {
+    throw new Error('Please choose a location first.');
+  }
+
+  const name = String(input.name || '').trim();
+  const area = String(input.area || 'Downtown').trim();
+  const street = String(input.street || '').trim();
+  if (!name) {
+    throw new Error('Shelter name is required.');
+  }
+
+  const { shelters } = ensureInitialized();
+  const normalizedList = shelters.map(normalizeShelter);
+  const coords = coordsForArea(activeLoc.lat, activeLoc.lng, area);
+  const cityLabel = activeLoc.shortName || activeLoc.displayName || 'Local Area';
+  const totalCots = Math.max(1, Number(input.totalCots) || 25);
+  const openCots = Math.max(0, Math.min(totalCots, Number(input.openCots ?? totalCots)));
+  const powerStatus = input.powerStatus || 'generator';
+  const baseAmenities = Array.isArray(input.amenities) ? input.amenities : [];
+  const amenities =
+    powerStatus === 'generator' && !baseAmenities.includes('Backup generator')
+      ? ['Backup generator', ...baseAmenities]
+      : baseAmenities;
+
+  const created = normalizeShelter({
+    id: `shelter-user-${Date.now()}`,
+    name,
+    area,
+    address: `${street || `${Math.floor(100 + Math.random() * 800)} Community Way`}, ${cityLabel}`,
+    lat: Number((coords.lat + (Math.random() * 0.006 - 0.003)).toFixed(5)),
+    lng: Number((coords.lng + (Math.random() * 0.006 - 0.003)).toFixed(5)),
+    hours: String(input.hours || 'Open 24 hours during Cold Alerts').trim(),
+    openCots,
+    totalCots,
+    powerStatus,
+    staffNote:
+      String(input.staffNote || '').trim() ||
+      'Warm seating, hot drinks, and device charging available.',
+    phone: String(input.phone || '(555) 015-2020').trim(),
+    amenities,
+    updatedAt: new Date().toISOString(),
+    isDemo: false,
+  });
+
+  const nextList = [created, ...normalizedList];
+  writeStorage(STORAGE_KEYS.SHELTERS, nextList);
+  return created;
+}
+
+export async function getShelterHolds() {
+  const holds = readStorage(STORAGE_KEYS.SHELTER_HOLDS);
+  return Array.isArray(holds) ? holds : [];
+}
+
+export async function reserveShelterCot(shelterId, residentName = 'Guest Resident') {
+  const { shelters } = ensureInitialized();
+  const normalizedList = shelters.map(normalizeShelter);
+  const index = normalizedList.findIndex((s) => s.id === shelterId);
+  if (index === -1) throw new Error('Shelter not found.');
+
+  const target = normalizedList[index];
+  if (target.powerStatus === 'offline' || target.openCots <= 0) {
+    throw new Error('No open cots are available at this shelter right now.');
+  }
+
+  const holds = await getShelterHolds();
+  if (holds.some((h) => h.shelterId === shelterId)) {
+    return { shelter: target, holds };
+  }
+
+  const updatedShelter = await updateShelterStatus(shelterId, {
+    openCots: target.openCots - 1,
+  });
+
+  const nextHolds = [
+    ...holds,
+    {
+      id: `hold-${Date.now()}`,
+      shelterId,
+      shelterName: target.name,
+      residentName: String(residentName || 'Guest Resident').trim(),
+      createdAt: new Date().toISOString(),
+    },
+  ];
+  writeStorage(STORAGE_KEYS.SHELTER_HOLDS, nextHolds);
+
+  return { shelter: updatedShelter, holds: nextHolds };
+}
+
+export async function cancelShelterHold(shelterId) {
+  const holds = await getShelterHolds();
+  const existing = holds.find((h) => h.shelterId === shelterId);
+  if (!existing) {
+    return { holds };
+  }
+
+  const nextHolds = holds.filter((h) => h.shelterId !== shelterId);
+  writeStorage(STORAGE_KEYS.SHELTER_HOLDS, nextHolds);
+
+  const shelters = await getShelters();
+  const target = shelters.find((s) => s.id === shelterId);
+  let updatedShelter = target || null;
+  if (target) {
+    updatedShelter = await updateShelterStatus(shelterId, {
+      openCots: Math.min(target.totalCots, target.openCots + 1),
+    });
+  }
+
+  return { shelter: updatedShelter, holds: nextHolds };
+}
+
+export async function requestShelterRide(shelter, residentOverride = null) {
+  const activeLoc = getActiveAnchor();
+  if (!activeLoc) {
+    throw new Error('Please choose a location first.');
+  }
+
+  const { residents } = ensureInitialized();
+  const currentId = readStorage(STORAGE_KEYS.CURRENT_RESIDENT_ID);
+  const existing = currentId ? residents.find((r) => r.id === currentId) : null;
+
+  if (existing) {
+    const updated = await submitCheckIn(existing.id, 'needs_help', {
+      choices: ['Transport to a shelter'],
+      otherText: `Ride requested to ${shelter.name} (${shelter.address}).`,
+    });
+    return { resident: updated, createdNew: false };
+  }
+
+  const name = String(residentOverride?.name || '').trim();
+  const area = String(residentOverride?.area || shelter.area || 'Downtown').trim();
+  if (!name) {
+    throw new Error('Please enter your name so volunteers know who to pick up.');
+  }
+
+  const registered = await registerResident({
+    name,
+    area,
+    livesAlone: true,
+    hasHeating: false,
+    usesMedicalEquipment: false,
+  });
+
+  const updated = await submitCheckIn(registered.id, 'needs_help', {
+    choices: ['Transport to a shelter'],
+    otherText: `Ride requested to ${shelter.name} (${shelter.address}).`,
+  });
+
+  return { resident: updated, createdNew: true };
 }
 
 export async function getLargerTextPreference() {
