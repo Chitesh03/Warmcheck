@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Car,
   CheckCircle2,
   CheckSquare,
   Clock,
+  Compass,
   Edit3,
   Flame,
   HeartPulse,
   Home,
+  Loader2,
+  MapPin,
   MessageSquarePlus,
   PhoneCall,
   Pill,
@@ -19,11 +23,13 @@ import {
   X,
   ZapOff,
 } from 'lucide-react';
+import HelpLocationPickerMap from '../components/HelpLocationPickerMap';
 import {
   getCurrentResident,
   registerResident,
   submitCheckIn,
 } from '../services/data';
+import { verifyUSLocation } from '../services/weather';
 import { formatLocationDateTime } from '../utils/formatTime';
 
 const HELP_CHOICES = [
@@ -77,7 +83,7 @@ function ToggleRow({ id, label, hint, icon: Icon, checked, onChange }) {
       className={`wc-btn flex min-h-[56px] cursor-pointer items-center justify-between gap-3 rounded-xl border-2 p-4 ${
         checked
           ? 'border-amber-500 bg-amber-500/15 text-ink'
-          : 'border-edge bg-canvas text-ink hover:bg-surface-alt'
+          : 'border-edge bg-canvas text-ink hover:bg-surface-hover'
       }`}
     >
       <span className="flex min-w-0 items-start gap-3">
@@ -99,7 +105,7 @@ function ToggleRow({ id, label, hint, icon: Icon, checked, onChange }) {
 
       <span
         className={`shrink-0 rounded-lg px-3 py-1 text-sm font-extrabold ${
-          checked ? 'bg-amber-400 text-slate-950' : 'bg-surface-alt text-ink-muted'
+          checked ? 'bg-amber-400 text-slate-950' : 'bg-surface border border-edge text-ink-muted'
         }`}
       >
         {checked ? 'Yes' : 'No'}
@@ -124,10 +130,15 @@ export default function ResidentPage({ location, theme }) {
   const [checkingIn, setCheckingIn] = useState(false);
   const [actionError, setActionError] = useState('');
 
-  // Help request dialog state
+  // Help request dialog state (Step 1: choices, Step 2: exact emergency location)
   const [helpDialogOpen, setHelpDialogOpen] = useState(false);
+  const [helpStep, setHelpStep] = useState('choices');
   const [selectedHelpChoices, setSelectedHelpChoices] = useState([]);
   const [otherHelpText, setOtherHelpText] = useState('');
+  const [helpAddress, setHelpAddress] = useState('');
+  const [exactCoords, setExactCoords] = useState(null);
+  const [geoLoading, setGeoLoading] = useState(false);
+  const [geoError, setGeoError] = useState('');
   const [helpDialogError, setHelpDialogError] = useState('');
 
   const isLight = theme === 'light';
@@ -180,8 +191,20 @@ export default function ResidentPage({ location, theme }) {
   }
 
   function openHelpDialog() {
+    setHelpStep('choices');
     setSelectedHelpChoices(resident?.helpRequest?.choices || []);
     setOtherHelpText(resident?.helpRequest?.otherText || '');
+    setHelpAddress(resident?.helpRequest?.address || '');
+    if (
+      resident?.helpRequest?.locationPrecision === 'exact' &&
+      typeof resident.helpRequest.lat === 'number' &&
+      typeof resident.helpRequest.lng === 'number'
+    ) {
+      setExactCoords({ lat: resident.helpRequest.lat, lng: resident.helpRequest.lng });
+    } else {
+      setExactCoords(null);
+    }
+    setGeoError('');
     setHelpDialogError('');
     setHelpDialogOpen(true);
   }
@@ -191,6 +214,86 @@ export default function ResidentPage({ location, theme }) {
     setSelectedHelpChoices((prev) =>
       prev.includes(choiceId) ? prev.filter((item) => item !== choiceId) : [...prev, choiceId]
     );
+  }
+
+  function handleContinueToLocation(event) {
+    event.preventDefault();
+    if (selectedHelpChoices.length === 0) {
+      setHelpDialogError('Choose at least one option, or press Cancel.');
+      return;
+    }
+
+    if (
+      selectedHelpChoices.includes('Something else') &&
+      selectedHelpChoices.length === 1 &&
+      !otherHelpText.trim()
+    ) {
+      setHelpDialogError('Please type a short note describing what help you need.');
+      return;
+    }
+
+    setHelpDialogError('');
+    setHelpStep('location');
+  }
+
+  function handleUseCurrentEmergencyLocation() {
+    setGeoError('');
+    if (!navigator.geolocation) {
+      setGeoError('Location detection is unavailable here. Drag the pin on the map or skip.');
+      return;
+    }
+
+    setGeoLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        try {
+          const exactLat = position.coords.latitude;
+          const exactLng = position.coords.longitude;
+          await verifyUSLocation(exactLat, exactLng);
+          setExactCoords({ lat: exactLat, lng: exactLng });
+          setGeoError('');
+        } catch (error) {
+          if (error?.code === 'OUTSIDE_US') {
+            setGeoError('WarmCheck only works in the United States.');
+          } else {
+            setGeoError('Could not verify your location. You can drag the pin on the map or skip.');
+          }
+        } finally {
+          setGeoLoading(false);
+        }
+      },
+      (error) => {
+        setGeoLoading(false);
+        if (error.code === error.PERMISSION_DENIED) {
+          setGeoError('Location permission was denied. Place the pin on the map or skip.');
+        } else {
+          setGeoError('Could not detect your location. Place the pin on the map or skip.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  }
+
+  async function submitHelpRequest(useExactLocation) {
+    if (!resident) return;
+    setHelpDialogError('');
+    setActionError('');
+    setCheckingIn(true);
+
+    try {
+      const updated = await submitCheckIn(resident.id, 'needs_help', {
+        choices: selectedHelpChoices,
+        otherText: selectedHelpChoices.includes('Something else') ? otherHelpText.trim() : '',
+        address: helpAddress.trim(),
+        exactLocation: useExactLocation ? exactCoords : null,
+      });
+      setResident(updated);
+      setHelpDialogOpen(false);
+    } catch (err) {
+      setHelpDialogError(err?.message || 'Could not save your request. Please try again.');
+    } finally {
+      setCheckingIn(false);
+    }
   }
 
   async function handleFormSubmit(event) {
@@ -239,41 +342,6 @@ export default function ResidentPage({ location, theme }) {
       setResident(updated);
     } catch (err) {
       setActionError(err?.message || 'Could not save your check-in. Please try again.');
-    } finally {
-      setCheckingIn(false);
-    }
-  }
-
-  async function handleSendHelpRequest(event) {
-    event.preventDefault();
-    if (!resident) return;
-
-    if (selectedHelpChoices.length === 0) {
-      setHelpDialogError('Choose at least one option, or press Cancel.');
-      return;
-    }
-
-    if (
-      selectedHelpChoices.includes('Something else') &&
-      selectedHelpChoices.length === 1 &&
-      !otherHelpText.trim()
-    ) {
-      setHelpDialogError('Please type a short note describing what help you need.');
-      return;
-    }
-
-    setHelpDialogError('');
-    setActionError('');
-    setCheckingIn(true);
-    try {
-      const updated = await submitCheckIn(resident.id, 'needs_help', {
-        choices: selectedHelpChoices,
-        otherText: selectedHelpChoices.includes('Something else') ? otherHelpText.trim() : '',
-      });
-      setResident(updated);
-      setHelpDialogOpen(false);
-    } catch (err) {
-      setHelpDialogError(err?.message || 'Could not save your request. Please try again.');
     } finally {
       setCheckingIn(false);
     }
@@ -435,7 +503,7 @@ export default function ResidentPage({ location, theme }) {
                     setErrors({});
                     setActionError('');
                   }}
-                  className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center rounded-xl border-2 border-edge bg-surface-alt px-6 py-3.5 text-base font-bold text-ink hover:bg-surface-hover sm:w-auto"
+                  className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center rounded-xl border-2 border-edge bg-surface px-6 py-3.5 text-base font-bold text-ink hover:bg-surface-hover sm:w-auto"
                 >
                   Cancel
                 </button>
@@ -526,6 +594,23 @@ export default function ResidentPage({ location, theme }) {
             {resident.helpRequest?.otherText && (
               <p className="text-base">
                 <strong>Note:</strong> {resident.helpRequest.otherText}
+              </p>
+            )}
+
+            {resident.helpRequest?.address && (
+              <p className="text-base">
+                <strong>Address:</strong> {resident.helpRequest.address}
+              </p>
+            )}
+
+            {resident.helpRequest?.locationPrecision && (
+              <p className="inline-flex items-center gap-1.5 text-sm font-extrabold">
+                <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {resident.helpRequest.locationPrecision === 'exact'
+                    ? 'Exact location saved'
+                    : 'Approximate location'}
+                </span>
               </p>
             )}
 
@@ -654,7 +739,7 @@ export default function ResidentPage({ location, theme }) {
         </div>
       </section>
 
-      {/* Help Options Dialog */}
+      {/* Help Options + Exact Location Dialog */}
       {helpDialogOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
@@ -666,7 +751,7 @@ export default function ResidentPage({ location, theme }) {
             role="dialog"
             aria-modal="true"
             aria-labelledby="help-dialog-title"
-            className="wc-card-enter max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border-2 border-edge bg-surface p-5 shadow-2xl sm:p-7"
+            className="wc-card-enter max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border-2 border-edge bg-surface p-5 shadow-2xl sm:p-7"
           >
             <div className="flex items-start justify-between gap-3 border-b border-edge-subtle pb-4">
               <div>
@@ -674,132 +759,259 @@ export default function ResidentPage({ location, theme }) {
                   id="help-dialog-title"
                   className="font-display text-2xl font-extrabold text-ink sm:text-3xl"
                 >
-                  What help do you need?
+                  {helpStep === 'choices' ? 'What help do you need?' : 'Where are you right now?'}
                 </h2>
                 <p className="mt-1 text-base text-ink-muted">
-                  You can select more than one option.
+                  {helpStep === 'choices'
+                    ? 'You can select more than one option.'
+                    : 'Confirm your exact spot or skip to send with an approximate location.'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setHelpDialogOpen(false)}
                 aria-label="Close dialog"
-                className="wc-btn inline-flex min-h-[48px] min-w-[48px] shrink-0 items-center justify-center rounded-xl border border-edge bg-surface-alt text-ink hover:bg-surface-hover"
+                className="wc-btn inline-flex min-h-[48px] min-w-[48px] shrink-0 items-center justify-center rounded-xl border border-edge bg-surface text-ink hover:bg-surface-hover"
               >
                 <X className="h-6 w-6" aria-hidden="true" />
               </button>
             </div>
 
-            <form onSubmit={handleSendHelpRequest} className="mt-4 space-y-4">
-              {/* Immediate prominent Call 911 button when Medical problem is picked */}
-              {medicalSelectedInDialog && (
-                <div
-                  role="alert"
-                  className={`rounded-xl border-2 p-4 space-y-3 ${
-                    isLight
-                      ? 'border-red-700 bg-red-50 text-red-950'
-                      : 'border-red-400 bg-red-950/60 text-red-50'
-                  }`}
-                >
-                  <p className="text-lg font-extrabold">
-                    If this is a medical emergency, call 911 right now.
-                  </p>
-                  <a
-                    href="tel:911"
-                    className="wc-btn flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl bg-red-600 px-5 py-3 text-xl font-extrabold text-white hover:bg-red-500"
+            {helpStep === 'choices' ? (
+              <form onSubmit={handleContinueToLocation} className="mt-4 space-y-4">
+                {/* Immediate prominent Call 911 button when Medical problem is picked */}
+                {medicalSelectedInDialog && (
+                  <div
+                    role="alert"
+                    className={`space-y-3 rounded-xl border-2 p-4 ${
+                      isLight
+                        ? 'border-red-700 bg-red-50 text-red-950'
+                        : 'border-red-400 bg-red-950/60 text-red-50'
+                    }`}
                   >
-                    <PhoneCall className="h-6 w-6 shrink-0" aria-hidden="true" />
-                    <span>Call 911</span>
-                  </a>
-                </div>
-              )}
+                    <p className="text-lg font-extrabold">
+                      If this is a medical emergency, call 911 right now.
+                    </p>
+                    <a
+                      href="tel:911"
+                      className="wc-btn flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl bg-red-600 px-5 py-3 text-xl font-extrabold text-white hover:bg-red-500"
+                    >
+                      <PhoneCall className="h-6 w-6 shrink-0" aria-hidden="true" />
+                      <span>Call 911</span>
+                    </a>
+                  </div>
+                )}
 
-              {/* Choice buttons */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {HELP_CHOICES.map(({ id, label, icon: Icon }) => {
-                  const isSelected = selectedHelpChoices.includes(id);
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => toggleHelpChoice(id)}
-                      className={`wc-btn flex min-h-[64px] w-full items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 text-left ${
-                        isSelected
-                          ? 'border-amber-500 bg-amber-400 text-slate-950 shadow-porch'
-                          : 'border-edge bg-surface-alt text-ink hover:border-amber-500 hover:bg-surface-hover'
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {HELP_CHOICES.map(({ id, label, icon: Icon }) => {
+                    const isSelected = selectedHelpChoices.includes(id);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => toggleHelpChoice(id)}
+                        className={`wc-btn flex min-h-[64px] w-full items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 text-left ${
+                          isSelected
+                            ? 'border-amber-500 bg-amber-400 text-slate-950 shadow-porch'
+                            : 'border-edge bg-surface text-ink hover:border-amber-500 hover:bg-surface-hover'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-3">
+                          <Icon
+                            className={`h-6 w-6 shrink-0 ${
+                              isSelected ? 'text-slate-950' : 'text-ink'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="text-lg font-extrabold leading-tight">{label}</span>
+                        </span>
+                        {isSelected ? (
+                          <CheckSquare className="h-6 w-6 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Square className="h-6 w-6 shrink-0 opacity-60" aria-hidden="true" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {otherSelectedInDialog && (
+                  <div className="pt-1">
+                    <label htmlFor="help-other-text" className="block text-base font-bold text-ink">
+                      Describe what else you need
+                    </label>
+                    <input
+                      id="help-other-text"
+                      type="text"
+                      maxLength={200}
+                      value={otherHelpText}
+                      onChange={(e) => {
+                        setOtherHelpText(e.target.value);
+                        if (helpDialogError) setHelpDialogError('');
+                      }}
+                      placeholder="Short note (e.g. extra blankets, generator help)"
+                      className="mt-2 min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
+                    />
+                  </div>
+                )}
+
+                {helpDialogError && (
+                  <p
+                    role="alert"
+                    className={`rounded-xl border-2 p-3 text-base font-bold ${
+                      isLight
+                        ? 'border-red-700 bg-red-50 text-red-900'
+                        : 'border-red-400/70 bg-red-950/60 text-red-100'
+                    }`}
+                  >
+                    {helpDialogError}
+                  </p>
+                )}
+
+                <div className="flex flex-col gap-3 border-t border-edge-subtle pt-4 sm:flex-row">
+                  <button
+                    type="submit"
+                    className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center rounded-xl bg-amber-400 px-6 py-3.5 text-lg font-extrabold text-slate-950 hover:bg-amber-300 sm:flex-1"
+                  >
+                    Next: Confirm location
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHelpDialogOpen(false)}
+                    className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center rounded-xl border-2 border-edge bg-surface px-6 py-3.5 text-lg font-bold text-ink hover:bg-surface-hover sm:w-auto"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="mt-4 space-y-4">
+                {/* Use current location (US only) */}
+                <button
+                  type="button"
+                  onClick={handleUseCurrentEmergencyLocation}
+                  disabled={geoLoading}
+                  className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl bg-amber-400 px-5 py-3 text-lg font-extrabold text-slate-950 shadow-porch hover:bg-amber-300 disabled:opacity-60"
+                >
+                  {geoLoading ? (
+                    <Loader2 className="h-5 w-5 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Compass className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {geoLoading ? 'Checking US location...' : 'Use my current location'}
+                  </span>
+                </button>
+
+                {geoError && (
+                  <p
+                    role="alert"
+                    className={`rounded-xl border-2 p-3 text-base font-bold ${
+                      isLight
+                        ? 'border-amber-600 bg-surface text-ink'
+                        : 'border-amber-400/70 bg-amber-950/40 text-amber-100'
+                    }`}
+                  >
+                    {geoError}
+                  </p>
+                )}
+
+                {/* Draggable pin map */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-base font-bold text-ink">
+                      Or tap / drag the pin on the map
+                    </span>
+                    <span
+                      className={`rounded-lg px-2.5 py-1 text-sm font-extrabold ${
+                        exactCoords
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'border border-edge bg-surface text-ink-muted'
                       }`}
                     >
-                      <span className="flex min-w-0 items-center gap-3">
-                        <Icon
-                          className={`h-6 w-6 shrink-0 ${
-                            isSelected ? 'text-slate-950' : 'text-accent-text'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span className="text-lg font-extrabold leading-tight">{label}</span>
-                      </span>
-                      {isSelected ? (
-                        <CheckSquare className="h-6 w-6 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Square className="h-6 w-6 shrink-0 opacity-60" aria-hidden="true" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                      {exactCoords ? 'Exact pin set' : 'Pin not confirmed yet'}
+                    </span>
+                  </div>
 
-              {/* Short text box for "Something else" */}
-              {otherSelectedInDialog && (
-                <div className="pt-1">
-                  <label htmlFor="help-other-text" className="block text-base font-bold text-ink">
-                    Describe what else you need
+                  <HelpLocationPickerMap
+                    initialLat={resident.lat || location.lat}
+                    initialLng={resident.lng || location.lng}
+                    exactCoords={exactCoords}
+                    onSelectCoords={(coords) => setExactCoords(coords)}
+                  />
+                </div>
+
+                {/* Street address or apartment number */}
+                <div>
+                  <label htmlFor="help-address" className="block text-base font-bold text-ink">
+                    Street address or apartment number (optional)
                   </label>
                   <input
-                    id="help-other-text"
+                    id="help-address"
                     type="text"
-                    maxLength={200}
-                    value={otherHelpText}
-                    onChange={(e) => {
-                      setOtherHelpText(e.target.value);
-                      if (helpDialogError) setHelpDialogError('');
-                    }}
-                    placeholder="Short note (e.g. extra blankets, generator help)"
+                    maxLength={160}
+                    value={helpAddress}
+                    onChange={(e) => setHelpAddress(e.target.value)}
+                    placeholder="e.g. 412 W Maple St, Apt 3B"
                     className="mt-2 min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
                   />
                 </div>
-              )}
 
-              {helpDialogError && (
-                <p
-                  role="alert"
-                  className={`rounded-xl border-2 p-3 text-base font-bold ${
-                    isLight
-                      ? 'border-red-700 bg-red-50 text-red-900'
-                      : 'border-red-400/70 bg-red-950/60 text-red-100'
-                  }`}
-                >
-                  {helpDialogError}
-                </p>
-              )}
+                {helpDialogError && (
+                  <p
+                    role="alert"
+                    className={`rounded-xl border-2 p-3 text-base font-bold ${
+                      isLight
+                        ? 'border-red-700 bg-red-50 text-red-900'
+                        : 'border-red-400/70 bg-red-950/60 text-red-100'
+                    }`}
+                  >
+                    {helpDialogError}
+                  </p>
+                )}
 
-              <div className="flex flex-col gap-3 border-t border-edge-subtle pt-4 sm:flex-row">
-                <button
-                  type="submit"
-                  disabled={checkingIn}
-                  className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center rounded-xl bg-red-600 px-6 py-3.5 text-lg font-extrabold text-white hover:bg-red-500 disabled:opacity-60 sm:flex-1"
-                >
-                  {checkingIn ? 'Saving...' : 'Send request'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHelpDialogOpen(false)}
-                  className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center rounded-xl border-2 border-edge bg-surface-alt px-6 py-3.5 text-lg font-bold text-ink hover:bg-surface-hover sm:w-auto"
-                >
-                  Cancel
-                </button>
+                <div className="flex flex-col gap-3 border-t border-edge-subtle pt-4">
+                  {exactCoords ? (
+                    <button
+                      type="button"
+                      disabled={checkingIn}
+                      onClick={() => submitHelpRequest(true)}
+                      className="wc-btn flex min-h-[56px] w-full items-center justify-center rounded-xl bg-red-600 px-6 py-3.5 text-lg font-extrabold text-white hover:bg-red-500 disabled:opacity-60"
+                    >
+                      {checkingIn ? 'Saving...' : 'Send request (exact location)'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={checkingIn}
+                      onClick={() => submitHelpRequest(false)}
+                      className="wc-btn flex min-h-[56px] w-full items-center justify-center rounded-xl bg-red-600 px-6 py-3.5 text-lg font-extrabold text-white hover:bg-red-500 disabled:opacity-60"
+                    >
+                      {checkingIn ? 'Saving...' : 'Skip location & send (Approximate location)'}
+                    </button>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setHelpStep('choices')}
+                      className="wc-btn inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface px-4 py-2 text-base font-bold text-ink hover:bg-surface-hover"
+                    >
+                      <ArrowLeft className="h-4 w-4 text-ink" aria-hidden="true" />
+                      <span>Back</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHelpDialogOpen(false)}
+                      className="wc-btn inline-flex min-h-[48px] items-center justify-center rounded-xl border-2 border-edge bg-surface px-4 py-2 text-base font-bold text-ink hover:bg-surface-hover"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
               </div>
-            </form>
+            )}
           </div>
         </div>
       )}

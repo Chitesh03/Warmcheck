@@ -5,6 +5,7 @@ import LocationGate from './components/LocationGate';
 import HomePage from './pages/HomePage';
 import ForecastPage from './pages/ForecastPage';
 import ResidentPage from './pages/ResidentPage';
+import VolunteerPage from './pages/VolunteerPage';
 import ComingSoonPage from './pages/ComingSoonPage';
 import {
   getLargerTextPreference,
@@ -154,14 +155,7 @@ export default function App() {
           <Route path="/resident" element={<ResidentPage location={location} theme={theme} />} />
           <Route
             path="/volunteer"
-            element={
-              <ComingSoonPage
-                title="Volunteer Dashboard"
-                description={`Ready for Phase 2: glowing porch-light map markers around ${location.displayName}, priority score list, contacted/resolved actions, and demo controls.`}
-                showHelpRequests
-                location={location}
-              />
-            }
+            element={<VolunteerPage location={location} theme={theme} />}
           />
           <Route
             path="/shelters"

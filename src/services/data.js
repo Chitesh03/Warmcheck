@@ -65,11 +65,13 @@ function createDemoResidents(centerLat, centerLng) {
       status: 'needs_help',
       volunteerStatus: 'none',
       lastCheckInAt: hoursFromNow(-7.5),
-      nextCheckInAt: hoursFromNow(-1.5),
+      nextCheckInAt: null,
       helpRequest: {
         choices: ['No heat', 'Medical problem'],
         otherText: '',
-        requestedAt: hoursFromNow(-1.5),
+        address: '1842 W Maple St, Apt 2B',
+        locationPrecision: 'exact',
+        requestedAt: hoursFromNow(-1.2),
       },
       notes: 'Space heater tripped breaker; uses oxygen concentrator.',
     },
@@ -97,10 +99,12 @@ function createDemoResidents(centerLat, centerLng) {
       volunteerStatus: 'contacted',
       contactedAt: hoursFromNow(-0.4),
       lastCheckInAt: hoursFromNow(-2),
-      nextCheckInAt: hoursFromNow(4),
+      nextCheckInAt: null,
       helpRequest: {
-        choices: ['Medical problem', 'Something else'],
+        choices: ['Medical problem', 'Power outage'],
         otherText: 'Needs backup battery check for CPAP machine.',
+        address: '2615 S Oakwood Ave',
+        locationPrecision: 'exact',
         requestedAt: hoursFromNow(-2),
       },
       notes: 'Requested backup battery check for CPAP machine.',
@@ -112,11 +116,18 @@ function createDemoResidents(centerLat, centerLng) {
       livesAlone: true,
       hasHeating: true,
       usesMedicalEquipment: true,
-      status: 'missed',
+      status: 'needs_help',
       volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-8),
-      nextCheckInAt: hoursFromNow(-2),
-      notes: 'Usually checks in promptly at 8:00 AM.',
+      lastCheckInAt: hoursFromNow(-0.9),
+      nextCheckInAt: null,
+      helpRequest: {
+        choices: ['Food or water'],
+        otherText: '',
+        address: '914 N Cedar Blvd, Unit 4',
+        locationPrecision: 'exact',
+        requestedAt: hoursFromNow(-0.9),
+      },
+      notes: 'Icy steps prevent walking to grocery store.',
     },
     {
       id: 'res-demo-5',
@@ -125,11 +136,18 @@ function createDemoResidents(centerLat, centerLng) {
       livesAlone: true,
       hasHeating: false,
       usesMedicalEquipment: false,
-      status: 'due',
+      status: 'needs_help',
       volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-5.7),
-      nextCheckInAt: hoursFromNow(0.3),
-      notes: 'Radiator lukewarm on third floor; check-in due shortly.',
+      lastCheckInAt: hoursFromNow(-1.6),
+      nextCheckInAt: null,
+      helpRequest: {
+        choices: ['Transport to a shelter', 'No heat'],
+        otherText: '',
+        address: '405 E Main St, Apt 302',
+        locationPrecision: 'exact',
+        requestedAt: hoursFromNow(-1.6),
+      },
+      notes: 'Radiator cold on third floor; ready for shelter ride.',
     },
     {
       id: 'res-demo-6',
@@ -138,11 +156,18 @@ function createDemoResidents(centerLat, centerLng) {
       livesAlone: true,
       hasHeating: true,
       usesMedicalEquipment: true,
-      status: 'due',
+      status: 'needs_help',
       volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-5.5),
-      nextCheckInAt: hoursFromNow(0.5),
-      notes: 'Uses powered nebulizer; reminder pending.',
+      lastCheckInAt: hoursFromNow(-2.3),
+      nextCheckInAt: null,
+      helpRequest: {
+        choices: ['Medication'],
+        otherText: 'Needs blood pressure refill pickup.',
+        address: '730 Maple Ave',
+        locationPrecision: 'exact',
+        requestedAt: hoursFromNow(-2.3),
+      },
+      notes: 'Uses powered nebulizer; pharmacy pickup requested.',
     },
     {
       id: 'res-demo-7',
@@ -151,11 +176,18 @@ function createDemoResidents(centerLat, centerLng) {
       livesAlone: true,
       hasHeating: true,
       usesMedicalEquipment: false,
-      status: 'due',
+      status: 'needs_help',
       volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-5.2),
-      nextCheckInAt: hoursFromNow(0.8),
-      notes: 'Check-in window closes within the hour.',
+      lastCheckInAt: hoursFromNow(-0.6),
+      nextCheckInAt: null,
+      helpRequest: {
+        choices: ['Something else'],
+        otherText: 'Basement pipe leak near water heater.',
+        address: '310 Riverfront Dr, Rear Unit',
+        locationPrecision: 'approximate',
+        requestedAt: hoursFromNow(-0.6),
+      },
+      notes: 'Reported frozen pipe thaw leak.',
     },
     {
       id: 'res-demo-8',
@@ -164,10 +196,10 @@ function createDemoResidents(centerLat, centerLng) {
       livesAlone: false,
       hasHeating: false,
       usesMedicalEquipment: false,
-      status: 'safe',
+      status: 'due',
       volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-1.5),
-      nextCheckInAt: hoursFromNow(4.5),
+      lastCheckInAt: hoursFromNow(-11.5),
+      nextCheckInAt: hoursFromNow(0.5),
       notes: 'Staying with niece while boiler awaits repair.',
     },
     {
@@ -177,11 +209,11 @@ function createDemoResidents(centerLat, centerLng) {
       livesAlone: true,
       hasHeating: true,
       usesMedicalEquipment: false,
-      status: 'safe',
+      status: 'due',
       volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-1),
-      nextCheckInAt: hoursFromNow(5),
-      notes: 'Heat steady indoors; stocked on groceries.',
+      lastCheckInAt: hoursFromNow(-11.2),
+      nextCheckInAt: hoursFromNow(0.8),
+      notes: 'Check-in window closes soon.',
     },
     {
       id: 'res-demo-10',
@@ -194,7 +226,7 @@ function createDemoResidents(centerLat, centerLng) {
       volunteerStatus: 'resolved',
       resolvedAt: hoursFromNow(-2),
       lastCheckInAt: hoursFromNow(-2),
-      nextCheckInAt: hoursFromNow(4),
+      nextCheckInAt: hoursFromNow(10),
       notes: 'Neighbor confirmed backup battery charged.',
     },
     {
@@ -207,7 +239,7 @@ function createDemoResidents(centerLat, centerLng) {
       status: 'safe',
       volunteerStatus: 'none',
       lastCheckInAt: hoursFromNow(-0.8),
-      nextCheckInAt: hoursFromNow(5.2),
+      nextCheckInAt: hoursFromNow(11.2),
       notes: 'Checked in warm and comfortable.',
     },
     {
@@ -220,17 +252,26 @@ function createDemoResidents(centerLat, centerLng) {
       status: 'safe',
       volunteerStatus: 'none',
       lastCheckInAt: hoursFromNow(-2.5),
-      nextCheckInAt: hoursFromNow(3.5),
+      nextCheckInAt: hoursFromNow(9.5),
       notes: 'Checked in with spouse.',
     },
   ];
 
   return templates.map((item) => {
     const coords = coordsForArea(centerLat, centerLng, item.area);
+    const helpRequest = item.helpRequest
+      ? {
+          ...item.helpRequest,
+          lat: coords.lat,
+          lng: coords.lng,
+        }
+      : null;
+
     return {
       ...item,
       lat: coords.lat,
       lng: coords.lng,
+      helpRequest,
       isDemo: true,
     };
   });
@@ -607,18 +648,33 @@ export async function submitCheckIn(residentId, type, helpDetails = null) {
     : new Date(now.getTime() + CHECKIN_INTERVAL_HOURS * HOUR_MS).toISOString();
   const nextStatus = isHelp ? 'needs_help' : 'safe';
 
+  const existing = residents[index];
+  const hasExactCoords =
+    isHelp &&
+    helpDetails?.exactLocation &&
+    typeof helpDetails.exactLocation.lat === 'number' &&
+    typeof helpDetails.exactLocation.lng === 'number';
+
+  const helpLat = hasExactCoords ? Number(helpDetails.exactLocation.lat) : existing.lat;
+  const helpLng = hasExactCoords ? Number(helpDetails.exactLocation.lng) : existing.lng;
+  const locationPrecision = hasExactCoords ? 'exact' : 'approximate';
+
   const nextHelpRequest = isHelp
     ? {
         choices: Array.isArray(helpDetails?.choices) ? helpDetails.choices : [],
         otherText: String(helpDetails?.otherText || '').trim(),
+        address: String(helpDetails?.address || '').trim(),
+        lat: helpLat,
+        lng: helpLng,
+        locationPrecision,
         requestedAt: nowIso,
       }
     : null;
 
   const updated = {
-    ...residents[index],
+    ...existing,
     status: nextStatus,
-    volunteerStatus: isHelp ? 'none' : residents[index].volunteerStatus,
+    volunteerStatus: isHelp ? 'none' : existing.volunteerStatus,
     lastCheckInAt: nowIso,
     nextCheckInAt: nextCheckIn,
     helpRequest: nextHelpRequest,
