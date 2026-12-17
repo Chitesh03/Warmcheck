@@ -53,13 +53,13 @@ function getWarningStyles(level, isLight) {
   switch (level) {
     case 'extreme':
       return {
-        tint: isLight ? 'bg-red-50' : 'bg-red-950/45',
+        tint: isLight ? 'bg-surface' : 'bg-red-950/45',
         badge: 'bg-red-600 text-white',
         iconColor: isLight ? 'text-red-700' : 'text-red-300',
       };
     case 'severe':
       return {
-        tint: isLight ? 'bg-amber-50' : 'bg-amber-950/45',
+        tint: isLight ? 'bg-surface' : 'bg-amber-950/45',
         badge: 'bg-amber-400 text-slate-950',
         iconColor: isLight ? 'text-amber-700' : 'text-amber-300',
       };
@@ -72,7 +72,7 @@ function getWarningStyles(level, isLight) {
     case 'mild':
     default:
       return {
-        tint: isLight ? 'bg-sky-50' : 'bg-surface',
+        tint: 'bg-surface',
         badge: isLight ? 'bg-sky-700 text-white' : 'bg-sky-300 text-slate-950',
         iconColor: isLight ? 'text-sky-700' : 'text-sky-300',
       };
@@ -210,17 +210,21 @@ export default function HomePage({ location, theme }) {
 
               <Link
                 to="/shelters"
-                className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-sky-500/70 bg-surface-alt px-4 py-3 text-center text-[1.25rem] font-extrabold text-sky-link hover:bg-surface-hover"
+                className={`wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 bg-surface px-4 py-3 text-center text-[1.25rem] font-extrabold text-ink hover:bg-surface-hover ${
+                  isLight ? 'border-sky-600' : 'border-sky-400/80'
+                }`}
               >
-                <Building2 className="h-6 w-6 shrink-0" aria-hidden="true" />
+                <Building2 className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
                 <span className="leading-snug">Find a warm shelter</span>
               </Link>
 
               <Link
                 to="/volunteer"
-                className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-amber-500/70 bg-surface-alt px-4 py-3 text-center text-[1.25rem] font-extrabold text-accent-text hover:bg-surface-hover"
+                className={`wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 bg-surface px-4 py-3 text-center text-[1.25rem] font-extrabold text-ink hover:bg-surface-hover ${
+                  isLight ? 'border-amber-600' : 'border-amber-400/80'
+                }`}
               >
-                <ShieldAlert className="h-6 w-6 shrink-0" aria-hidden="true" />
+                <ShieldAlert className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
                 <span>Help a neighbor</span>
               </Link>
             </div>
@@ -347,10 +351,10 @@ export default function HomePage({ location, theme }) {
                       onClick={loadWeather}
                       disabled={weatherLoading}
                       aria-label="Refresh weather"
-                      className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-edge bg-surface-alt px-3 py-2 text-base font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
+                      className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border-2 border-edge bg-surface px-3 py-2 text-base font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
                     >
                       <RefreshCw
-                        className={`h-4 w-4 shrink-0 text-accent-text ${
+                        className={`h-4 w-4 shrink-0 text-ink ${
                           weatherLoading ? 'animate-spin' : ''
                         }`}
                         aria-hidden="true"
@@ -379,10 +383,10 @@ export default function HomePage({ location, theme }) {
                           onClick={loadWeather}
                           disabled={weatherLoading}
                           aria-label="Refresh weather"
-                          className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-edge bg-surface-alt px-3 py-2 text-base font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
+                          className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border-2 border-edge bg-surface px-3 py-2 text-base font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
                         >
                           <RefreshCw
-                            className={`h-4 w-4 shrink-0 text-accent-text ${
+                            className={`h-4 w-4 shrink-0 text-ink ${
                               weatherLoading ? 'animate-spin' : ''
                             }`}
                             aria-hidden="true"

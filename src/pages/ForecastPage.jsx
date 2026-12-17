@@ -326,9 +326,9 @@ export default function ForecastPage({ location, theme }) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <Link
           to="/"
-          className="wc-btn inline-flex min-h-[56px] items-center gap-2.5 rounded-2xl border-2 border-edge bg-surface px-5 py-3 text-[1.125rem] font-extrabold text-ink hover:border-amber-500 hover:bg-surface-alt"
+          className="wc-btn inline-flex min-h-[56px] items-center gap-2.5 rounded-2xl border-2 border-edge bg-surface px-5 py-3 text-[1.125rem] font-extrabold text-ink hover:border-amber-500 hover:bg-surface-hover"
         >
-          <ArrowLeft className="h-5 w-5 shrink-0 text-accent-text" aria-hidden="true" />
+          <ArrowLeft className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
           <span>Back to Home</span>
         </Link>
 

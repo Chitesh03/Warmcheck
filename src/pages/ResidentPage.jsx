@@ -646,9 +646,9 @@ export default function ResidentPage({ location, theme }) {
           <button
             type="button"
             onClick={openEditForm}
-            className="wc-btn inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface-alt px-5 py-3 text-base font-bold text-ink hover:border-amber-500 hover:bg-surface-hover sm:w-auto"
+            className="wc-btn inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface px-5 py-3 text-base font-bold text-ink hover:border-amber-500 hover:bg-surface-hover sm:w-auto"
           >
-            <Edit3 className="h-5 w-5 shrink-0 text-accent-text" aria-hidden="true" />
+            <Edit3 className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
             <span>Edit my details</span>
           </button>
         </div>

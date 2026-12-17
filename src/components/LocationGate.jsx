@@ -271,7 +271,7 @@ export default function LocationGate({
             <button
               type="submit"
               disabled={searchLoading}
-              className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-amber-500/80 bg-surface-alt px-5 py-3 text-base font-extrabold text-accent-text hover:bg-surface-hover disabled:opacity-70"
+              className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-amber-500/80 bg-surface px-5 py-3 text-base font-extrabold text-ink hover:bg-surface-hover disabled:opacity-70"
             >
               {searchLoading ? (
                 <Loader2 className="h-5 w-5 animate-spin shrink-0" aria-hidden="true" />

@@ -20,15 +20,15 @@
   }
 
   html[data-theme='light'] {
-    --wc-canvas: 244 241 234;
+    --wc-canvas: 248 250 252;
     --wc-surface: 255 255 255;
-    --wc-surface-alt: 234 229 218;
-    --wc-surface-hover: 220 213 199;
+    --wc-surface-alt: 255 255 255;
+    --wc-surface-hover: 241 245 249;
     --wc-border: 100 116 139;
     --wc-border-subtle: 203 213 225;
     --wc-ink: 15 23 42;
     --wc-ink-muted: 51 65 85;
-    --wc-accent-text: 154 52 18;
+    --wc-accent-text: 180 83 9;
     --wc-sky-text: 3 105 161;
     --wc-shadow-porch: 0 8px 24px rgba(15, 23, 42, 0.08);
     color-scheme: light;

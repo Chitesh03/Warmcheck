@@ -33,8 +33,8 @@ export default function Layout({
 
   return (
     <div className="min-h-screen overflow-x-clip flex flex-col bg-canvas porch-ambient text-ink">
-      {/* Sticky Header */}
-      <header className="sticky top-0 z-40 border-b border-edge bg-canvas/95 backdrop-blur wc-surface-card">
+      {/* Sticky Glass Header */}
+      <header className="sticky top-0 z-40 border-b border-edge/70 bg-surface/65 backdrop-blur-md backdrop-saturate-150 wc-surface-card">
         <div className="mx-auto max-w-7xl px-3 py-2 sm:px-6 xl:px-8">
           <div className="flex items-center justify-between gap-2 xl:gap-3">
             {/* Brand */}
@@ -199,7 +199,7 @@ export default function Layout({
       {/* Bottom tab bar on phones (< 768px) — always shows icon and text */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="fixed bottom-0 inset-x-0 z-50 border-t border-edge bg-surface/95 backdrop-blur md:hidden wc-surface-card"
+        className="fixed bottom-0 inset-x-0 z-50 border-t border-edge/70 bg-surface/75 backdrop-blur-md backdrop-saturate-150 md:hidden wc-surface-card"
       >
         <div className="grid grid-cols-4">
           {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (

@@ -117,9 +117,9 @@ export default function WeatherRadarMap({ location, theme }) {
           <button
             type="button"
             onClick={() => setRadarUpdatedAt(Date.now())}
-            className="wc-btn inline-flex min-h-[64px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface-alt px-4 py-2 text-[1.25rem] font-bold text-ink hover:bg-surface-hover"
+            className="wc-btn inline-flex min-h-[64px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface px-4 py-2 text-[1.25rem] font-bold text-ink hover:bg-surface-hover"
           >
-            <RefreshCw className="h-5 w-5 shrink-0 text-accent-text" aria-hidden="true" />
+            <RefreshCw className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
             <span>Refresh</span>
           </button>
         </div>
@@ -132,7 +132,7 @@ export default function WeatherRadarMap({ location, theme }) {
             className={`wc-btn inline-flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-xl border-2 px-5 py-3 text-[1.25rem] font-extrabold ${
               mapUnlocked
                 ? 'border-amber-500 bg-amber-400 text-slate-950'
-                : 'border-edge bg-surface-alt text-ink hover:border-amber-500'
+                : 'border-edge bg-surface text-ink hover:border-amber-500 hover:bg-surface-hover'
             }`}
           >
             {mapUnlocked ? (
@@ -142,7 +142,7 @@ export default function WeatherRadarMap({ location, theme }) {
               </>
             ) : (
               <>
-                <Hand className="h-6 w-6 shrink-0 text-accent-text" aria-hidden="true" />
+                <Hand className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
                 <span>Move map</span>
               </>
             )}
