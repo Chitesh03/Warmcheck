@@ -191,7 +191,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
             </h2>
           </div>
           <p className="text-[1.25rem] text-ink-muted">
-            Weather alerts, wildfires within 100 miles, and local news for {cityLabel}
+            Weather alerts, wildfires within 100 miles, and winter emergency news for {cityLabel}
           </p>
           <p className="text-base font-bold text-ink-muted">Last updated: {lastUpdatedText}</p>
         </div>
@@ -467,7 +467,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
             <div className="flex flex-wrap items-center gap-2.5">
               <Newspaper className="h-6 w-6 shrink-0 text-accent-text" aria-hidden="true" />
               <h3 className="font-display text-[1.5rem] font-extrabold leading-tight text-ink sm:text-[1.75rem]">
-                Local news
+                Winter and emergency news
               </h3>
               <span className="rounded-lg border border-amber-500/60 bg-amber-500/15 px-3 py-1 text-sm font-extrabold text-accent-text">
                 News reports, not official alerts
@@ -524,7 +524,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
 
           {!newsLoading && !newsError && newsStories.length === 0 && (
             <p className="rounded-xl border border-edge-subtle bg-canvas p-4 text-[1.125rem] font-bold text-ink">
-              No recent stories found
+              No recent winter emergency news found for this area
             </p>
           )}
 
