@@ -6,11 +6,22 @@ import {
   Flame,
   Loader2,
   MapPin,
+  Moon,
   Search,
+  Sun,
+  Type,
 } from 'lucide-react';
 import { searchCities, verifyUSLocation } from '../services/weather';
 
-export default function LocationGate({ currentLocation, onSelectLocation, onCancel }) {
+export default function LocationGate({
+  currentLocation,
+  onSelectLocation,
+  onCancel,
+  largerText,
+  onToggleLargerText,
+  theme,
+  onToggleTheme,
+}) {
   const [geoLoading, setGeoLoading] = useState(false);
   const [geoError, setGeoError] = useState('');
 
@@ -19,6 +30,8 @@ export default function LocationGate({ currentLocation, onSelectLocation, onCanc
   const [searchError, setSearchError] = useState('');
   const [results, setResults] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
+
+  const isLight = theme === 'light';
 
   function handleUseCurrentLocation() {
     setGeoError('');
@@ -103,50 +116,94 @@ export default function LocationGate({ currentLocation, onSelectLocation, onCanc
       shortName: city.name,
       displayName: city.displayName,
       state: city.admin1,
+      timezone: city.timezone || '',
       countryCode: 'US',
       source: 'search',
     });
   }
 
   return (
-    <div className="min-h-screen bg-night-950 porch-ambient text-slate-50 flex flex-col justify-center px-4 py-8 sm:px-6">
-      <div className="mx-auto w-full max-w-xl rounded-2xl border border-night-600 bg-night-900/95 p-5 shadow-porch sm:p-8">
+    <div className="min-h-screen bg-canvas porch-ambient text-ink flex flex-col justify-center px-4 py-8 sm:px-6">
+      <div className="wc-card-enter wc-surface-card mx-auto w-full max-w-xl rounded-2xl border-2 border-edge bg-surface p-5 shadow-porch sm:p-8">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-porch-500/20 text-porch-400 ring-1 ring-porch-400/50 shadow-porch"
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-accent-text ring-1 ring-amber-500/50 shadow-porch"
               aria-hidden="true"
             >
               <Flame className="h-6 w-6" />
             </span>
             <div>
-              <span className="block font-display text-xl font-extrabold text-white">
+              <span className="block font-display text-xl font-extrabold text-ink">
                 WarmCheck
               </span>
-              <span className="block text-sm text-slate-300">
+              <span className="block text-sm font-bold text-ink-muted">
                 Choose your US community location
               </span>
             </div>
           </div>
 
-          {currentLocation && onCancel && (
+          <div className="flex items-center gap-2">
+            {onToggleLargerText && (
+              <button
+                type="button"
+                onClick={onToggleLargerText}
+                aria-pressed={largerText}
+                aria-label={`Larger text: ${largerText ? 'On' : 'Off'}`}
+                className={`wc-btn inline-flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-sm font-extrabold ${
+                  largerText
+                    ? 'border-amber-500 bg-amber-400 text-slate-950'
+                    : 'border-edge bg-surface-alt text-ink'
+                }`}
+              >
+                <Type className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Larger text</span>
+              </button>
+            )}
+
+            {onToggleTheme && (
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-pressed={isLight}
+                aria-label={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
+                className="wc-btn inline-flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl border border-edge bg-surface-alt px-3 py-2 text-sm font-extrabold text-ink"
+              >
+                {isLight ? (
+                  <>
+                    <Moon className="h-5 w-5 shrink-0 text-sky-700" aria-hidden="true" />
+                    <span className="hidden sm:inline">Dark</span>
+                  </>
+                ) : (
+                  <>
+                    <Sun className="h-5 w-5 shrink-0 text-amber-300" aria-hidden="true" />
+                    <span className="hidden sm:inline">Light</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {currentLocation && onCancel && (
+          <div className="mt-4">
             <button
               type="button"
               onClick={onCancel}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-night-600 bg-night-800 px-4 py-2 text-base font-bold text-slate-100 transition hover:bg-night-700"
+              className="wc-btn inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-edge bg-surface-alt px-4 py-2 text-base font-bold text-ink hover:bg-surface-hover"
             >
               <ArrowLeft className="h-5 w-5 shrink-0" aria-hidden="true" />
               <span>Keep {currentLocation.shortName}</span>
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         <div className="mt-6 space-y-2">
-          <h1 className="font-display text-2xl font-extrabold text-white sm:text-3xl">
+          <h1 className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
             Where are you checking in from?
           </h1>
-          <p className="text-base text-slate-200">
+          <p className="text-base text-ink-muted">
             WarmCheck serves communities across the United States with local winter weather, cold
             warnings, warming shelters, and check-ins.
           </p>
@@ -158,7 +215,7 @@ export default function LocationGate({ currentLocation, onSelectLocation, onCanc
             type="button"
             onClick={handleUseCurrentLocation}
             disabled={geoLoading}
-            className="inline-flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl bg-porch-400 px-5 py-3.5 text-lg font-extrabold text-night-950 shadow-porch transition hover:bg-porch-300 disabled:opacity-70"
+            className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl bg-amber-400 px-5 py-3.5 text-lg font-extrabold text-slate-950 shadow-porch hover:bg-amber-300 disabled:opacity-70"
           >
             {geoLoading ? (
               <Loader2 className="h-6 w-6 animate-spin shrink-0" aria-hidden="true" />
@@ -171,9 +228,16 @@ export default function LocationGate({ currentLocation, onSelectLocation, onCanc
           {geoError && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-porch-400/60 bg-amber-950/50 p-3.5 text-base text-amber-100"
+              className={`flex items-start gap-2.5 rounded-xl border-2 p-3.5 text-base font-bold ${
+                isLight
+                  ? 'border-amber-700 bg-amber-50 text-amber-950'
+                  : 'border-amber-400/60 bg-amber-950/50 text-amber-100'
+              }`}
             >
-              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-porch-300" aria-hidden="true" />
+              <AlertCircle
+                className={`mt-0.5 h-5 w-5 shrink-0 ${isLight ? 'text-amber-700' : 'text-amber-300'}`}
+                aria-hidden="true"
+              />
               <span>{geoError}</span>
             </div>
           )}
@@ -181,14 +245,14 @@ export default function LocationGate({ currentLocation, onSelectLocation, onCanc
 
         {/* Divider */}
         <div className="my-6 flex items-center gap-3">
-          <div className="h-px flex-1 bg-night-700" />
-          <span className="text-sm font-bold uppercase tracking-wider text-slate-300">Or</span>
-          <div className="h-px flex-1 bg-night-700" />
+          <div className="h-px flex-1 bg-edge-subtle" />
+          <span className="text-sm font-bold uppercase tracking-wider text-ink-muted">Or</span>
+          <div className="h-px flex-1 bg-edge-subtle" />
         </div>
 
         {/* Option 2: Search for your city */}
         <section aria-labelledby="city-search-heading" className="space-y-4">
-          <h2 id="city-search-heading" className="font-display text-xl font-bold text-white">
+          <h2 id="city-search-heading" className="font-display text-xl font-bold text-ink">
             Search for your city
           </h2>
 
@@ -201,13 +265,13 @@ export default function LocationGate({ currentLocation, onSelectLocation, onCanc
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Type a US city (e.g. Chicago, New York, Minneapolis)"
-              className="min-h-[48px] w-full flex-1 rounded-xl border border-night-600 bg-night-950 px-4 py-3 text-base text-white placeholder:text-slate-400 focus:border-porch-400"
+              placeholder="Type a US city (e.g. Chicago, New York)"
+              className="min-h-[48px] w-full flex-1 rounded-xl border-2 border-edge bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
             />
             <button
               type="submit"
               disabled={searchLoading}
-              className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-porch-400/70 bg-night-800 px-5 py-3 text-base font-extrabold text-porch-300 transition hover:bg-night-700 disabled:opacity-70"
+              className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-amber-500/80 bg-surface-alt px-5 py-3 text-base font-extrabold text-accent-text hover:bg-surface-hover disabled:opacity-70"
             >
               {searchLoading ? (
                 <Loader2 className="h-5 w-5 animate-spin shrink-0" aria-hidden="true" />
@@ -219,13 +283,13 @@ export default function LocationGate({ currentLocation, onSelectLocation, onCanc
           </form>
 
           {searchError && (
-            <p role="alert" className="text-base text-amber-200">
+            <p role="alert" className="text-base font-bold text-accent-text">
               {searchError}
             </p>
           )}
 
           {hasSearched && !searchLoading && !searchError && results.length === 0 && (
-            <p className="rounded-xl border border-night-700 bg-night-950/70 p-4 text-base text-slate-300">
+            <p className="rounded-xl border border-edge bg-surface-alt p-4 text-base text-ink">
               No US city found. Check the spelling.
             </p>
           )}
@@ -237,18 +301,18 @@ export default function LocationGate({ currentLocation, onSelectLocation, onCanc
                   <button
                     type="button"
                     onClick={() => handlePickCity(city)}
-                    className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border border-night-600 bg-night-800/90 px-4 py-3 text-left transition hover:border-porch-400 hover:bg-night-800"
+                    className="wc-btn flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border border-edge bg-surface-alt px-4 py-3 text-left hover:border-amber-500 hover:bg-surface-hover"
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <MapPin
-                        className="h-5 w-5 shrink-0 text-porch-400"
+                        className="h-5 w-5 shrink-0 text-amber-500"
                         aria-hidden="true"
                       />
-                      <span className="truncate text-lg font-bold text-white">
+                      <span className="truncate text-lg font-bold text-ink">
                         {city.displayName}
                       </span>
                     </div>
-                    <span className="shrink-0 rounded-lg bg-porch-500/20 px-3 py-1.5 text-sm font-bold text-porch-300">
+                    <span className="shrink-0 rounded-lg bg-amber-400 px-3 py-1.5 text-sm font-extrabold text-slate-950">
                       Select
                     </span>
                   </button>

@@ -1,5 +1,15 @@
 import { NavLink } from 'react-router-dom';
-import { Home, UserCheck, ShieldAlert, Building2, Flame, MapPin } from 'lucide-react';
+import {
+  Home,
+  UserCheck,
+  ShieldAlert,
+  Building2,
+  Flame,
+  MapPin,
+  Type,
+  Sun,
+  Moon,
+} from 'lucide-react';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home', icon: Home, end: true },
@@ -8,49 +18,58 @@ const NAV_ITEMS = [
   { to: '/shelters', label: 'Shelters', icon: Building2 },
 ];
 
-export default function Layout({ location, onChangeLocation, children }) {
+export default function Layout({
+  location,
+  onChangeLocation,
+  largerText,
+  onToggleLargerText,
+  theme,
+  onToggleTheme,
+  children,
+}) {
   const cityLabel = location?.shortName || location?.displayName || 'Your location';
   const fullCityLabel = location?.displayName || cityLabel;
+  const isLight = theme === 'light';
 
   return (
-    <div className="min-h-screen flex flex-col bg-night-950 porch-ambient text-slate-50">
-      {/* Sticky header: compact brand + location/Change on phones, full top nav on 768px+ */}
-      <header className="sticky top-0 z-40 border-b border-night-600/80 bg-night-950/95 backdrop-blur">
-        <div className="mx-auto max-w-6xl px-4 py-2.5 sm:px-6 lg:px-8 lg:py-3">
-          <div className="flex items-center justify-between gap-2 sm:gap-4">
+    <div className="min-h-screen overflow-x-clip flex flex-col bg-canvas porch-ambient text-ink">
+      {/* Sticky Header */}
+      <header className="sticky top-0 z-40 border-b border-edge bg-canvas/95 backdrop-blur wc-surface-card">
+        <div className="mx-auto max-w-7xl px-3 py-2 sm:px-6 xl:px-8">
+          <div className="flex items-center justify-between gap-2 xl:gap-3">
             {/* Brand */}
             <NavLink
               to="/"
-              className="flex min-h-[48px] shrink-0 items-center gap-2.5 rounded-xl pr-1 text-left transition hover:opacity-95 sm:gap-3"
+              className="flex min-h-[48px] shrink-0 items-center gap-2.5 rounded-xl pr-1 text-left transition hover:opacity-90"
             >
               <span
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-porch-500/20 text-porch-400 ring-1 ring-porch-400/50 shadow-porch sm:h-11 sm:w-11"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-accent-text ring-1 ring-amber-500/50 shadow-porch"
                 aria-hidden="true"
               >
-                <Flame className="h-5 w-5 sm:h-6 sm:w-6" />
+                <Flame className="h-5 w-5" />
               </span>
               <div className="min-w-0">
-                <span className="block font-display text-lg font-extrabold tracking-tight text-white sm:text-xl">
+                <span className="block font-display text-lg font-extrabold tracking-tight text-ink sm:text-xl">
                   WarmCheck
                 </span>
-                <span className="hidden text-sm text-slate-300 leading-tight sm:block">
-                  Cold-Snap Community Check-In
+                <span className="hidden text-xs font-bold text-ink-muted leading-tight sm:block">
+                  Cold-Snap Check-In Across the USA
                 </span>
               </div>
             </NavLink>
 
-            {/* Laptop single-row nav links (1024px+) */}
-            <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-2">
+            {/* Laptop single-row nav links (1280px+) */}
+            <nav aria-label="Primary navigation" className="hidden xl:flex items-center gap-1.5">
               {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
                 <NavLink
                   key={to}
                   to={to}
                   end={end}
                   className={({ isActive }) =>
-                    `inline-flex min-h-[48px] items-center gap-2 rounded-xl px-4 py-2 text-base font-bold transition ${
+                    `wc-btn inline-flex min-h-[48px] items-center gap-2 rounded-xl px-3.5 py-2 text-base font-bold ${
                       isActive
-                        ? 'bg-porch-400 text-night-950 shadow-porch'
-                        : 'text-slate-200 hover:bg-night-800 hover:text-white'
+                        ? 'bg-amber-400 text-slate-950 shadow-porch'
+                        : 'text-ink-muted hover:bg-surface-alt hover:text-ink'
                     }`
                   }
                 >
@@ -60,29 +79,88 @@ export default function Layout({ location, onChangeLocation, children }) {
               ))}
             </nav>
 
-            {/* Chosen city + Change button */}
+            {/* Top-right controls: Location + Larger text + Dark/Light toggle */}
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              {/* Location button on sm+ (640px+); on <640px shown cleanly in compact strip below */}
+              <button
+                type="button"
+                onClick={onChangeLocation}
+                aria-label={`Change location from ${fullCityLabel}`}
+                className="wc-btn hidden sm:inline-flex min-h-[48px] min-w-0 max-w-[200px] xl:max-w-[175px] items-center gap-1.5 rounded-xl border border-edge bg-surface px-3 py-2 text-left hover:border-amber-500"
+              >
+                <MapPin className="h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+                <span className="truncate text-sm font-bold text-ink xl:text-sm">
+                  <span className="xl:hidden">{fullCityLabel}</span>
+                  <span className="hidden xl:inline">{cityLabel}</span>
+                </span>
+                <span className="shrink-0 text-sm font-extrabold text-accent-text underline underline-offset-2">
+                  Change
+                </span>
+              </button>
+
+              {/* Larger text toggle */}
+              <button
+                type="button"
+                onClick={onToggleLargerText}
+                aria-pressed={largerText}
+                aria-label={`Larger text: ${largerText ? 'On' : 'Off'}`}
+                title={`Larger text: ${largerText ? 'On' : 'Off'}`}
+                className={`wc-btn inline-flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-sm font-extrabold xl:px-3 ${
+                  largerText
+                    ? 'border-amber-500 bg-amber-400 text-slate-950'
+                    : 'border-edge bg-surface text-ink hover:bg-surface-alt'
+                }`}
+              >
+                <Type className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span className="hidden xl:inline">Larger text</span>
+              </button>
+
+              {/* Dark / Light theme toggle */}
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-pressed={isLight}
+                aria-label={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
+                title={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
+                className="wc-btn inline-flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl border border-edge bg-surface px-2.5 py-2 text-sm font-extrabold text-ink hover:bg-surface-alt xl:px-3"
+              >
+                {isLight ? (
+                  <>
+                    <Moon className="h-5 w-5 shrink-0 text-sky-700" aria-hidden="true" />
+                    <span className="hidden xl:inline">Dark</span>
+                  </>
+                ) : (
+                  <>
+                    <Sun className="h-5 w-5 shrink-0 text-amber-300" aria-hidden="true" />
+                    <span className="hidden xl:inline">Light</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Phone (<640px) dedicated Location + Change strip so full city + Change fits at 360px */}
+          <div className="mt-2 sm:hidden">
             <button
               type="button"
               onClick={onChangeLocation}
               aria-label={`Change location from ${fullCityLabel}`}
-              className="inline-flex min-h-[48px] min-w-0 max-w-[180px] sm:max-w-[260px] lg:max-w-[230px] items-center gap-1.5 rounded-xl border border-night-600 bg-night-900 px-2.5 py-2 text-left transition hover:border-porch-400/70 hover:bg-night-800 sm:gap-2 sm:px-3.5"
+              className="wc-btn flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border border-edge bg-surface px-3.5 py-2 text-left"
             >
-              <MapPin className="h-4 w-4 shrink-0 text-porch-400" aria-hidden="true" />
-              <span className="truncate text-sm font-bold text-slate-100 sm:text-base">
-                <span className="md:hidden">{cityLabel}</span>
-                <span className="hidden md:inline lg:hidden">{fullCityLabel}</span>
-                <span className="hidden lg:inline">{cityLabel}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                <MapPin className="h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+                <span className="truncate text-base font-bold text-ink">{fullCityLabel}</span>
               </span>
-              <span className="shrink-0 text-sm font-extrabold text-porch-300 underline decoration-porch-400/70 underline-offset-2 sm:text-base">
+              <span className="shrink-0 text-base font-extrabold text-accent-text underline underline-offset-2">
                 Change
               </span>
             </button>
           </div>
 
-          {/* Tablet second-row top navigation bar (768px to 1023px) */}
+          {/* Tablet top navigation bar (768px to 1279px) */}
           <nav
             aria-label="Tablet navigation"
-            className="mt-2.5 hidden items-center gap-2 border-t border-night-800 pt-2.5 md:flex lg:hidden"
+            className="mt-2 hidden items-center gap-2 border-t border-edge-subtle pt-2 md:flex xl:hidden"
           >
             {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
               <NavLink
@@ -90,10 +168,10 @@ export default function Layout({ location, onChangeLocation, children }) {
                 to={to}
                 end={end}
                 className={({ isActive }) =>
-                  `inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-base font-bold transition ${
+                  `wc-btn inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-base font-bold ${
                     isActive
-                      ? 'bg-porch-400 text-night-950 shadow-porch'
-                      : 'text-slate-200 hover:bg-night-800 hover:text-white'
+                      ? 'bg-amber-400 text-slate-950 shadow-porch'
+                      : 'text-ink-muted hover:bg-surface-alt hover:text-ink'
                   }`
                 }
               >
@@ -105,27 +183,23 @@ export default function Layout({ location, onChangeLocation, children }) {
         </div>
       </header>
 
-      {/* Main content area with bottom padding on phones so bottom tab bar never overlaps */}
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-28 sm:px-6 md:py-8 md:pb-12 lg:px-8">
+      {/* Main content area */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 pb-28 sm:px-6 md:py-5 md:pb-10 xl:px-8 xl:py-4">
         {children}
       </main>
 
       {/* Footer on tablet/laptop */}
-      <footer className="hidden md:block border-t border-night-800 bg-night-950/80 py-5 text-sm text-slate-300">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-          <p>
-            WarmCheck — Community cold-snap wellness network for {fullCityLabel}.
-          </p>
-          <p className="text-slate-400">
-            Demo mode uses local browser storage. For life-threatening emergencies, call 911.
-          </p>
+      <footer className="hidden md:block border-t border-edge-subtle bg-canvas/90 py-4 text-sm text-ink-muted wc-surface-card">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 xl:px-8">
+          <p>WarmCheck — Community cold-snap wellness network for neighbors across the USA.</p>
+          <p>Demo mode uses local browser storage. For life-threatening emergencies, call 911.</p>
         </div>
       </footer>
 
-      {/* Bottom tab bar on phones (< 768px) */}
+      {/* Bottom tab bar on phones (< 768px) — always shows icon and text */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="fixed bottom-0 inset-x-0 z-50 border-t border-night-600 bg-night-900/95 backdrop-blur md:hidden"
+        className="fixed bottom-0 inset-x-0 z-50 border-t border-edge bg-surface/95 backdrop-blur md:hidden wc-surface-card"
       >
         <div className="grid grid-cols-4">
           {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
@@ -134,10 +208,10 @@ export default function Layout({ location, onChangeLocation, children }) {
               to={to}
               end={end}
               className={({ isActive }) =>
-                `flex min-h-[56px] flex-col items-center justify-center gap-1 px-1 py-2 text-xs font-bold transition ${
+                `flex min-h-[64px] flex-col items-center justify-center gap-1 px-1 py-2 text-xs font-bold transition ${
                   isActive
-                    ? 'bg-porch-500/15 text-porch-300 border-t-2 border-porch-400'
-                    : 'text-slate-300 hover:bg-night-800 hover:text-white border-t-2 border-transparent'
+                    ? 'bg-amber-500/15 text-accent-text border-t-2 border-amber-500'
+                    : 'text-ink-muted hover:bg-surface-alt hover:text-ink border-t-2 border-transparent'
                 }`
               }
             >

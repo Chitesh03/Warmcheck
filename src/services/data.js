@@ -4,9 +4,11 @@ const STORAGE_KEYS = {
   SHELTERS: 'warmcheck_shelters_v1',
   DEMO_ANCHOR: 'warmcheck_demo_anchor_v1',
   CURRENT_RESIDENT_ID: 'warmcheck_current_resident_id_v1',
+  LARGER_TEXT: 'warmcheck_larger_text_v1',
+  THEME: 'warmcheck_theme_v1',
 };
 
-const CHECKIN_INTERVAL_HOURS = 6;
+const CHECKIN_INTERVAL_HOURS = 12;
 const HOUR_MS = 60 * 60 * 1000;
 
 function hoursFromNow(hours) {
@@ -42,6 +44,15 @@ function coordsForArea(centerLat, centerLng, areaName) {
   };
 }
 
+function randomResidentCoords(centerLat, centerLng) {
+  const angle = Math.random() * 2 * Math.PI;
+  const radius = 0.004 + Math.random() * 0.016;
+  return {
+    lat: Number((centerLat + radius * Math.sin(angle)).toFixed(5)),
+    lng: Number((centerLng + radius * Math.cos(angle)).toFixed(5)),
+  };
+}
+
 function createDemoResidents(centerLat, centerLng) {
   const templates = [
     {
@@ -55,6 +66,11 @@ function createDemoResidents(centerLat, centerLng) {
       volunteerStatus: 'none',
       lastCheckInAt: hoursFromNow(-7.5),
       nextCheckInAt: hoursFromNow(-1.5),
+      helpRequest: {
+        choices: ['No heat', 'Medical problem'],
+        otherText: '',
+        requestedAt: hoursFromNow(-1.5),
+      },
       notes: 'Space heater tripped breaker; uses oxygen concentrator.',
     },
     {
@@ -82,6 +98,11 @@ function createDemoResidents(centerLat, centerLng) {
       contactedAt: hoursFromNow(-0.4),
       lastCheckInAt: hoursFromNow(-2),
       nextCheckInAt: hoursFromNow(4),
+      helpRequest: {
+        choices: ['Medical problem', 'Something else'],
+        otherText: 'Needs backup battery check for CPAP machine.',
+        requestedAt: hoursFromNow(-2),
+      },
       notes: 'Requested backup battery check for CPAP machine.',
     },
     {
@@ -318,6 +339,25 @@ function getActiveAnchor() {
     return null;
   }
 
+  if (
+    /district of columbia/i.test(saved.displayName || '') ||
+    /district of columbia/i.test(saved.state || '') ||
+    /\bd\.?c\.?,/i.test(saved.displayName || '')
+  ) {
+    const cleanCity =
+      String(saved.shortName || 'Washington')
+        .replace(/,?\s*\bd\.?c\.?$/i, '')
+        .trim() || 'Washington';
+    const migrated = {
+      ...saved,
+      shortName: cleanCity,
+      state: 'DC',
+      displayName: `${cleanCity}, DC`,
+    };
+    writeStorage(STORAGE_KEYS.LOCATION, migrated);
+    return migrated;
+  }
+
   return saved;
 }
 
@@ -332,7 +372,7 @@ function seedDemoForLocation(location) {
     ? existingResidents
         .filter((r) => !r.isDemo)
         .map((r) => {
-          const coords = coordsForArea(location.lat, location.lng, r.area);
+          const coords = randomResidentCoords(location.lat, location.lng);
           return { ...r, lat: coords.lat, lng: coords.lng };
         })
     : [];
@@ -378,12 +418,28 @@ export async function saveLocation(location) {
     throw new Error('WarmCheck only works in the United States.');
   }
 
+  const rawShort = String(location.shortName || location.name || 'Your location').trim();
+  const rawState = String(location.state || location.admin1 || '').trim();
+  const isDC =
+    /^district of columbia$/i.test(rawState) ||
+    /^d\.?c\.?$/i.test(rawState) ||
+    /\bd\.?c\.?$/i.test(rawShort);
+
+  const shortName = isDC
+    ? rawShort.replace(/,?\s*\bd\.?c\.?$/i, '').trim() || 'Washington'
+    : rawShort;
+  const state = isDC ? 'DC' : rawState;
+  const displayName = isDC
+    ? `${shortName}, DC`
+    : location.displayName || (state ? `${shortName}, ${state}` : shortName);
+
   const normalized = {
     lat: Number(location.lat),
     lng: Number(location.lng),
-    shortName: location.shortName || location.name || 'Your location',
-    displayName: location.displayName || location.shortName || location.name || 'Your location',
-    state: location.state || location.admin1 || '',
+    shortName,
+    displayName,
+    state,
+    timezone: location.timezone || '',
     countryCode: 'US',
     source: location.source || 'search',
     savedAt: new Date().toISOString(),
@@ -475,19 +531,30 @@ export async function registerResident(profile) {
     throw new Error('Please choose a location first.');
   }
 
+  const trimmedName = String(profile.name || '').trim();
+  const trimmedArea = String(profile.area || profile.neighbourhood || '').trim();
+  if (!trimmedName || !trimmedArea) {
+    throw new Error('Name and neighbourhood are required.');
+  }
+
   const { residents } = ensureInitialized();
   const existingId = readStorage(STORAGE_KEYS.CURRENT_RESIDENT_ID);
-  const coords = coordsForArea(activeLoc.lat, activeLoc.lng, profile.area);
   const nowIso = new Date().toISOString();
 
   const existingIndex = existingId ? residents.findIndex((r) => r.id === existingId) : -1;
 
   let savedResident;
   if (existingIndex >= 0) {
+    const prev = residents[existingIndex];
+    const hasCoords = typeof prev.lat === 'number' && typeof prev.lng === 'number';
+    const coords = hasCoords
+      ? { lat: prev.lat, lng: prev.lng }
+      : randomResidentCoords(activeLoc.lat, activeLoc.lng);
+
     savedResident = {
-      ...residents[existingIndex],
-      name: profile.name.trim(),
-      area: profile.area,
+      ...prev,
+      name: trimmedName,
+      area: trimmedArea,
       lat: coords.lat,
       lng: coords.lng,
       livesAlone: Boolean(profile.livesAlone),
@@ -496,12 +563,13 @@ export async function registerResident(profile) {
     };
     residents[existingIndex] = savedResident;
   } else {
+    const coords = randomResidentCoords(activeLoc.lat, activeLoc.lng);
     savedResident = {
       id: `res-user-${Date.now()}`,
-      name: profile.name.trim(),
-      area: profile.area,
-      lat: Number((coords.lat + 0.002).toFixed(5)),
-      lng: Number((coords.lng - 0.002).toFixed(5)),
+      name: trimmedName,
+      area: trimmedArea,
+      lat: coords.lat,
+      lng: coords.lng,
       livesAlone: Boolean(profile.livesAlone),
       hasHeating: Boolean(profile.hasHeating),
       usesMedicalEquipment: Boolean(profile.usesMedicalEquipment),
@@ -524,7 +592,7 @@ export async function registerResident(profile) {
   };
 }
 
-export async function submitCheckIn(residentId, type) {
+export async function submitCheckIn(residentId, type, helpDetails = null) {
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
@@ -532,15 +600,28 @@ export async function submitCheckIn(residentId, type) {
   }
 
   const now = new Date();
-  const nextCheckIn = new Date(now.getTime() + CHECKIN_INTERVAL_HOURS * HOUR_MS);
-  const nextStatus = type === 'needs_help' ? 'needs_help' : 'safe';
+  const nowIso = now.toISOString();
+  const isHelp = type === 'needs_help';
+  const nextCheckIn = isHelp
+    ? null
+    : new Date(now.getTime() + CHECKIN_INTERVAL_HOURS * HOUR_MS).toISOString();
+  const nextStatus = isHelp ? 'needs_help' : 'safe';
+
+  const nextHelpRequest = isHelp
+    ? {
+        choices: Array.isArray(helpDetails?.choices) ? helpDetails.choices : [],
+        otherText: String(helpDetails?.otherText || '').trim(),
+        requestedAt: nowIso,
+      }
+    : null;
 
   const updated = {
     ...residents[index],
     status: nextStatus,
-    volunteerStatus: nextStatus === 'needs_help' ? 'none' : residents[index].volunteerStatus,
-    lastCheckInAt: now.toISOString(),
-    nextCheckInAt: nextCheckIn.toISOString(),
+    volunteerStatus: isHelp ? 'none' : residents[index].volunteerStatus,
+    lastCheckInAt: nowIso,
+    nextCheckInAt: nextCheckIn,
+    helpRequest: nextHelpRequest,
   };
 
   residents[index] = updated;
@@ -592,6 +673,7 @@ export async function markCaseResolved(residentId) {
     resolvedAt: now.toISOString(),
     lastCheckInAt: now.toISOString(),
     nextCheckInAt: nextCheckIn.toISOString(),
+    helpRequest: null,
   };
   residents[index] = updated;
   writeStorage(STORAGE_KEYS.RESIDENTS, residents);
@@ -655,4 +737,41 @@ export async function resetDemoData() {
 export async function getShelters() {
   const { shelters } = ensureInitialized();
   return shelters;
+}
+
+export async function getLargerTextPreference() {
+  try {
+    return window.localStorage.getItem(STORAGE_KEYS.LARGER_TEXT) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export async function setLargerTextPreference(enabled) {
+  const value = Boolean(enabled);
+  try {
+    window.localStorage.setItem(STORAGE_KEYS.LARGER_TEXT, String(value));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return value;
+}
+
+export async function getThemePreference() {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEYS.THEME);
+    return saved === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+export async function setThemePreference(theme) {
+  const value = theme === 'light' ? 'light' : 'dark';
+  try {
+    window.localStorage.setItem(STORAGE_KEYS.THEME, value);
+  } catch {
+    // Ignore storage quota errors
+  }
+  return value;
 }

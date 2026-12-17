@@ -1,70 +1,83 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
+  Building2,
+  CalendarDays,
   CheckSquare,
+  Clock,
+  PhoneCall,
   RefreshCw,
   ShieldAlert,
   Square,
+  Sunrise,
+  Sunset,
   ThermometerSnowflake,
   UserCheck,
   Wind,
-  Building2,
-  PhoneCall,
 } from 'lucide-react';
+import WeatherRadarMap from '../components/WeatherRadarMap';
 import { fetchLocationWeather } from '../services/weather';
+import { formatLocationClock } from '../utils/formatTime';
 
 const CHECKLIST_STORAGE_KEY = 'warmcheck_safety_checklist_v1';
 
 const WINTER_CHECKLIST = [
   {
     id: 'heat',
-    text: 'Keep indoor heat at 68°F (20°C) or higher and close doors to unused rooms.',
+    text: 'Keep indoor heat at 68°F (20°C) or higher.',
   },
   {
     id: 'heaters',
-    text: 'Keep space heaters at least 3 feet away from curtains, blankets, and furniture.',
+    text: 'Keep space heaters 3 feet from curtains and bedding.',
   },
   {
     id: 'medical',
-    text: 'Charge backup batteries for oxygen concentrators, CPAPs, and powered medical gear.',
+    text: 'Charge backup batteries for oxygen or CPAP devices.',
   },
   {
     id: 'supplies',
-    text: 'Keep a flashlight, warm layers, water, and 3 days of medications within reach.',
+    text: 'Keep a flashlight, blankets, water, and medicines nearby.',
   },
   {
     id: 'pipes',
-    text: 'Let indoor faucets drip slightly overnight if pipes run along outside walls.',
+    text: 'Let faucets drip slowly overnight in freezing weather.',
   },
   {
     id: 'checkin',
-    text: 'Check in every 6 hours on WarmCheck so neighbors know you are safe and warm.',
+    text: 'Check in every 12 hours so neighbors know you are safe.',
   },
 ];
 
-const WARNING_STYLES = {
-  extreme: {
-    container: 'border-red-500/70 bg-red-950/60',
-    badge: 'bg-red-500 text-white',
-    iconColor: 'text-red-300',
-  },
-  severe: {
-    container: 'border-porch-400/80 bg-amber-950/50',
-    badge: 'bg-porch-400 text-night-950',
-    iconColor: 'text-porch-300',
-  },
-  watch: {
-    container: 'border-porch-500/60 bg-night-800',
-    badge: 'bg-porch-300 text-night-950',
-    iconColor: 'text-porch-300',
-  },
-  mild: {
-    container: 'border-sky-400/50 bg-night-800',
-    badge: 'bg-sky-300 text-night-950',
-    iconColor: 'text-sky-300',
-  },
-};
+function getWarningStyles(level, isLight) {
+  switch (level) {
+    case 'extreme':
+      return {
+        tint: isLight ? 'bg-red-50' : 'bg-red-950/45',
+        badge: 'bg-red-600 text-white',
+        iconColor: isLight ? 'text-red-700' : 'text-red-300',
+      };
+    case 'severe':
+      return {
+        tint: isLight ? 'bg-amber-50' : 'bg-amber-950/45',
+        badge: 'bg-amber-400 text-slate-950',
+        iconColor: isLight ? 'text-amber-700' : 'text-amber-300',
+      };
+    case 'watch':
+      return {
+        tint: 'bg-surface',
+        badge: 'bg-amber-400 text-slate-950',
+        iconColor: isLight ? 'text-amber-700' : 'text-amber-300',
+      };
+    case 'mild':
+    default:
+      return {
+        tint: isLight ? 'bg-sky-50' : 'bg-surface',
+        badge: isLight ? 'bg-sky-700 text-white' : 'bg-sky-300 text-slate-950',
+        iconColor: isLight ? 'text-sky-700' : 'text-sky-300',
+      };
+  }
+}
 
 function readSavedChecklist() {
   try {
@@ -75,13 +88,58 @@ function readSavedChecklist() {
   }
 }
 
-export default function HomePage({ location }) {
+export default function HomePage({ location, theme }) {
+  const [now, setNow] = useState(() => new Date());
   const [weather, setWeather] = useState(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
   const [weatherError, setWeatherError] = useState('');
   const [checkedItems, setCheckedItems] = useState(readSavedChecklist);
+  const [lastTickedId, setLastTickedId] = useState(null);
+  const [checklistVisible, setChecklistVisible] = useState(false);
+  const checklistRef = useRef(null);
 
+  const isLight = theme === 'light';
+  const orangeCardBorder = isLight ? 'border-amber-600' : 'border-amber-400/80';
   const locationLabel = location?.displayName || location?.shortName || 'Your location';
+  const activeTimeZone = location?.timezone || weather?.timezone || '';
+
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced || typeof IntersectionObserver === 'undefined') {
+      setChecklistVisible(true);
+      return undefined;
+    }
+
+    const node = checklistRef.current;
+    if (!node) {
+      setChecklistVisible(true);
+      return undefined;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setChecklistVisible(true);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.1 }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const timerId = window.setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timerId);
+    };
+  }, []);
 
   const loadWeather = useCallback(async () => {
     if (!location) return;
@@ -91,9 +149,7 @@ export default function HomePage({ location }) {
       const data = await fetchLocationWeather(location);
       setWeather(data);
     } catch {
-      setWeatherError(
-        `Live weather for ${locationLabel} could not load right now. Use caution and dress warmly.`
-      );
+      setWeatherError(`Weather for ${locationLabel} could not load right now.`);
       setWeather(null);
     } finally {
       setWeatherLoading(false);
@@ -106,7 +162,11 @@ export default function HomePage({ location }) {
 
   function toggleChecklistItem(id) {
     setCheckedItems((prev) => {
-      const next = { ...prev, [id]: !prev[id] };
+      const nextValue = !prev[id];
+      const next = { ...prev, [id]: nextValue };
+      if (nextValue) {
+        setLastTickedId(id);
+      }
       try {
         window.localStorage.setItem(CHECKLIST_STORAGE_KEY, JSON.stringify(next));
       } catch {
@@ -116,211 +176,331 @@ export default function HomePage({ location }) {
     });
   }
 
+  const clock = formatLocationClock(now, activeTimeZone);
   const completedCount = WINTER_CHECKLIST.filter((item) => checkedItems[item.id]).length;
-  const warningStyle = weather
-    ? WARNING_STYLES[weather.warning.level] || WARNING_STYLES.severe
-    : WARNING_STYLES.severe;
+  const warningStyle = getWarningStyles(weather?.warning?.level || 'severe', isLight);
 
   return (
-    <div className="space-y-6 lg:space-y-8">
-      {/* Hero + Local Weather Grid */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch">
-        {/* Intro & Role Buttons */}
-        <div className="flex flex-col justify-between rounded-2xl border border-night-600 bg-night-900/90 p-5 shadow-porch sm:p-7 lg:col-span-7">
-          <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 rounded-full border border-porch-400/50 bg-porch-500/15 px-3.5 py-1.5 text-sm font-bold text-porch-300">
-              <span>Porch-Light Community Network</span>
-            </div>
-
-            <h1 className="font-display text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-              Stay warm, check in, and look out for neighbors.
+    <div className="space-y-5 xl:space-y-6">
+      {/* Above-the-fold grid on laptops (1280px+); single scrollable column on phones & tablets */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-stretch xl:gap-5">
+        {/* Left column on laptop: Hero + 911 on top, Local Time + Weather side by side below */}
+        <div className="flex flex-col gap-4 xl:col-span-7 xl:gap-3">
+          {/* 1. Heading, 3 large buttons, and full-row 911 button */}
+          <section
+            aria-labelledby="home-hero-heading"
+            className={`wc-card-enter wc-surface-card rounded-2xl border-2 bg-surface p-4 shadow-porch sm:p-6 xl:p-4 ${orangeCardBorder}`}
+          >
+            <h1
+              id="home-hero-heading"
+              className="font-display text-[2rem] font-extrabold leading-tight tracking-tight text-ink xl:text-[2.25rem]"
+            >
+              Are you warm and safe?
             </h1>
 
-            <p className="text-base text-slate-200 sm:text-lg">
-              WarmCheck helps older adults and vulnerable residents check in during dangerous cold
-              snaps. When someone misses a check-in or asks for help, local volunteers follow up
-              right away.
-            </p>
-          </div>
-
-          <div className="mt-6 space-y-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {/* Three primary action buttons */}
+            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
               <Link
                 to="/resident"
-                className="inline-flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl bg-porch-400 px-5 py-3.5 text-lg font-extrabold text-night-950 shadow-porch transition hover:bg-porch-300 active:scale-[0.99]"
+                className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl bg-amber-400 px-4 py-3 text-center text-[1.25rem] font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
               >
                 <UserCheck className="h-6 w-6 shrink-0" aria-hidden="true" />
-                <span>I&apos;m a resident</span>
+                <span>Check in</span>
+              </Link>
+
+              <Link
+                to="/shelters"
+                className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-sky-500/70 bg-surface-alt px-4 py-3 text-center text-[1.25rem] font-extrabold text-sky-link hover:bg-surface-hover"
+              >
+                <Building2 className="h-6 w-6 shrink-0" aria-hidden="true" />
+                <span className="leading-snug">Find a warm shelter</span>
               </Link>
 
               <Link
                 to="/volunteer"
-                className="inline-flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl border-2 border-porch-400/70 bg-night-800 px-5 py-3.5 text-lg font-extrabold text-porch-300 transition hover:bg-night-700 hover:text-porch-200 active:scale-[0.99]"
+                className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-amber-500/70 bg-surface-alt px-4 py-3 text-center text-[1.25rem] font-extrabold text-accent-text hover:bg-surface-hover"
               >
                 <ShieldAlert className="h-6 w-6 shrink-0" aria-hidden="true" />
-                <span>I&apos;m a volunteer</span>
+                <span>Help a neighbor</span>
               </Link>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-sm text-slate-300">
-              <Link
-                to="/shelters"
-                className="inline-flex min-h-[48px] items-center gap-2 font-bold text-sky-300 underline decoration-sky-400/60 underline-offset-4 hover:text-sky-200"
+            {/* Full-row Emergency 911 button */}
+            <div className="mt-3">
+              <a
+                href="tel:911"
+                className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-3 rounded-2xl border-2 border-red-300/70 bg-red-600 px-5 py-3 text-center text-[1.25rem] font-extrabold text-white hover:bg-red-500"
               >
-                <Building2 className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <span>Find warming shelters near {location?.shortName || 'you'}</span>
-              </Link>
-              <span className="inline-flex items-center gap-1.5 text-slate-300">
-                <PhoneCall className="h-4 w-4 text-porch-300" aria-hidden="true" />
+                <PhoneCall className="h-6 w-6 shrink-0" aria-hidden="true" />
                 <span>Emergency: Call 911</span>
-              </span>
+              </a>
             </div>
-          </div>
-        </div>
+          </section>
 
-        {/* Live Weather & Cold Warning Card */}
-        <div
-          className={`flex flex-col justify-between rounded-2xl border-2 p-5 sm:p-7 lg:col-span-5 ${warningStyle.container}`}
-        >
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-2">
+          {/* 2. Local Time & Weather: single column on phone/tablet, side-by-side on 1280px+ */}
+          <div className="grid grid-cols-1 gap-4 xl:flex-1 xl:grid-cols-2 xl:items-stretch">
+            {/* Local Time Clock Card */}
+            <section
+              aria-labelledby="clock-heading"
+              className={`wc-card-enter wc-delay-1 wc-surface-card flex flex-col gap-3 rounded-2xl border-2 bg-surface p-4 shadow-porch sm:p-6 xl:p-4 ${orangeCardBorder}`}
+            >
+              <div className="space-y-1">
+                <div className="flex items-center gap-2.5">
+                  <Clock className="h-7 w-7 shrink-0 text-accent-text" aria-hidden="true" />
+                  <h2
+                    id="clock-heading"
+                    className="font-display text-[2rem] font-extrabold leading-tight text-ink"
+                  >
+                    Local time
+                  </h2>
+                </div>
+
+                <p className="text-[1.25rem] font-bold leading-snug text-ink-muted">
+                  {locationLabel}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-edge-subtle bg-surface-alt p-3.5">
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <span
+                    aria-live="off"
+                    className="font-display text-[2rem] font-extrabold leading-none tracking-tight text-ink tabular-nums sm:text-[2.25rem]"
+                  >
+                    {clock.timeText}
+                  </span>
+                  {clock.timeZoneAbbr && (
+                    <span className="rounded-lg bg-amber-400 px-2.5 py-1 text-[1.125rem] font-extrabold text-slate-950">
+                      {clock.timeZoneAbbr}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 text-[1.25rem] font-bold leading-snug text-ink-muted">
+                  {clock.dateText}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="flex items-center gap-3 rounded-xl border border-edge-subtle bg-surface-alt px-3.5 py-3">
+                  <Sunrise
+                    className={`h-7 w-7 shrink-0 ${isLight ? 'text-amber-700' : 'text-amber-300'}`}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <span className="block text-[1.125rem] font-bold leading-tight text-ink-muted">
+                      Sunrise
+                    </span>
+                    <span className="block text-[1.25rem] font-extrabold leading-tight text-ink">
+                      {weather?.sunrise || '—'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 rounded-xl border border-edge-subtle bg-surface-alt px-3.5 py-3">
+                  <Sunset className="h-7 w-7 shrink-0 text-accent-text" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <span className="block text-[1.125rem] font-bold leading-tight text-ink-muted">
+                      Sunset
+                    </span>
+                    <span className="block text-[1.25rem] font-extrabold leading-tight text-ink">
+                      {weather?.sunset || '—'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Live Weather & Cold Warning Card */}
+            <section
+              aria-labelledby="weather-heading"
+              className={`wc-card-enter wc-delay-1 wc-surface-card flex flex-col justify-between rounded-2xl border-2 p-4 shadow-porch sm:p-6 xl:p-4 ${orangeCardBorder} ${warningStyle.tint}`}
+            >
+              <div className="flex items-start gap-2.5">
                 <ThermometerSnowflake
-                  className={`h-6 w-6 shrink-0 ${warningStyle.iconColor}`}
+                  className={`mt-1 h-7 w-7 shrink-0 ${warningStyle.iconColor}`}
                   aria-hidden="true"
                 />
-                <h2 className="truncate font-display text-xl font-bold text-white">
+                <h2
+                  id="weather-heading"
+                  className={`font-display font-extrabold leading-tight text-ink ${
+                    locationLabel.length > 20
+                      ? 'text-[1.5rem] sm:text-[1.625rem]'
+                      : 'text-[1.75rem] sm:text-[2rem]'
+                  }`}
+                >
                   {locationLabel}
                 </h2>
               </div>
 
-              <button
-                type="button"
-                onClick={loadWeather}
-                disabled={weatherLoading}
-                className="inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl border border-night-600 bg-night-900/90 px-4 py-2 text-base font-bold text-slate-100 transition hover:bg-night-800 disabled:opacity-60"
-              >
-                <RefreshCw
-                  className={`h-4 w-4 ${weatherLoading ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>{weatherLoading ? 'Updating' : 'Refresh'}</span>
-              </button>
-            </div>
+              {weatherLoading && !weather ? (
+                <div className="mt-3 rounded-xl bg-surface p-4 text-[1.25rem] text-ink">
+                  Loading weather...
+                </div>
+              ) : weatherError && !weather ? (
+                <div className="mt-3 space-y-3 rounded-xl border border-edge bg-surface p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 rounded-lg bg-amber-400 px-3 py-1 text-[1.125rem] font-extrabold text-slate-950">
+                      <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+                      Cold Weather Reminder
+                    </span>
+                    <button
+                      type="button"
+                      onClick={loadWeather}
+                      disabled={weatherLoading}
+                      aria-label="Refresh weather"
+                      className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-edge bg-surface-alt px-3 py-2 text-base font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 shrink-0 text-accent-text ${
+                          weatherLoading ? 'animate-spin' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+                  <p className="text-[1.25rem] text-ink">{weatherError}</p>
+                </div>
+              ) : (
+                weather && (
+                  <div className="mt-2.5 space-y-2">
+                    <div className="rounded-xl border border-edge-subtle bg-surface p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-baseline gap-2">
+                          <span className="font-display text-[2.125rem] font-extrabold leading-none text-ink xl:text-[2.25rem]">
+                            {weather.tempF}°F
+                          </span>
+                          <span className="text-[1.125rem] font-bold text-ink-muted">
+                            ({weather.tempC}°C)
+                          </span>
+                        </div>
 
-            {weatherLoading && !weather ? (
-              <div className="rounded-xl bg-night-900/70 p-4 text-base text-slate-200">
-                Checking current temperature for {locationLabel} via Open-Meteo...
-              </div>
-            ) : weatherError && !weather ? (
-              <div className="space-y-3 rounded-xl border border-porch-400/50 bg-night-900/80 p-4">
-                <span className="inline-flex items-center gap-2 rounded-lg bg-porch-400 px-3 py-1 text-sm font-extrabold text-night-950">
-                  <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-                  Cold Weather Reminder
-                </span>
-                <p className="text-base text-slate-100">{weatherError}</p>
-              </div>
-            ) : (
-              weather && (
-                <>
-                  <div className="flex flex-wrap items-baseline justify-between gap-4 rounded-xl bg-night-950/60 p-4 border border-white/10">
-                    <div>
-                      <p className="text-sm font-bold uppercase tracking-wide text-slate-300">
-                        Current Temp
-                      </p>
-                      <div className="flex items-baseline gap-2.5">
-                        <span className="font-display text-4xl font-extrabold text-white sm:text-5xl">
-                          {weather.tempF}°F
-                        </span>
-                        <span className="text-lg font-bold text-slate-300">
-                          ({weather.tempC}°C)
+                        <button
+                          type="button"
+                          onClick={loadWeather}
+                          disabled={weatherLoading}
+                          aria-label="Refresh weather"
+                          className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-edge bg-surface-alt px-3 py-2 text-base font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
+                        >
+                          <RefreshCw
+                            className={`h-4 w-4 shrink-0 text-accent-text ${
+                              weatherLoading ? 'animate-spin' : ''
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span>Refresh</span>
+                        </button>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[1.125rem] font-bold">
+                        <span className="text-accent-text">Feels {weather.feelsLikeF}°F</span>
+                        <span className="inline-flex items-center gap-1.5 text-ink-muted">
+                          <Wind className="h-4 w-4 shrink-0 text-sky-link" aria-hidden="true" />
+                          <span>
+                            {weather.windMph} mph · {weather.condition}
+                          </span>
                         </span>
                       </div>
                     </div>
 
-                    <div className="space-y-1 text-left sm:text-right">
-                      <p className="text-base font-bold text-porch-300">
-                        Feels like {weather.feelsLikeF}°F
-                      </p>
-                      <p className="inline-flex items-center gap-1.5 text-base text-slate-200">
-                        <Wind className="h-4 w-4 text-sky-300" aria-hidden="true" />
-                        <span>
-                          {weather.windMph} mph · {weather.condition}
-                        </span>
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Cold Warning Status */}
-                  <div className="space-y-2.5 rounded-xl bg-night-950/70 p-4 border border-white/10">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="space-y-1 rounded-xl border border-edge-subtle bg-surface p-3">
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-sm font-extrabold ${warningStyle.badge}`}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[1.125rem] font-extrabold ${warningStyle.badge}`}
                       >
-                        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
                         <span>{weather.warning.badge}</span>
                       </span>
+                      <p className="text-[1.25rem] font-bold leading-snug text-ink">
+                        {weather.warning.headline}
+                      </p>
                     </div>
-                    <h3 className="text-lg font-bold text-white">{weather.warning.headline}</h3>
-                    <p className="text-base text-slate-200">{weather.warning.advice}</p>
                   </div>
-                </>
-              )
-            )}
+                )
+              )}
+
+              <Link
+                to="/forecast"
+                className="wc-btn mt-2.5 flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-xl bg-amber-400 px-4 py-3 text-[1.25rem] font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
+              >
+                <CalendarDays className="h-6 w-6 shrink-0" aria-hidden="true" />
+                <span>See forecast</span>
+              </Link>
+            </section>
           </div>
-
-          <p className="mt-4 text-sm text-slate-300">
-            Live weather from Open-Meteo for {locationLabel} (no API key required).
-          </p>
         </div>
-      </section>
 
-      {/* Winter Safety Checklist */}
+        {/* Right column on laptop (1280px+): Rain and snow radar filling full height */}
+        <div className="flex xl:col-span-5">
+          <WeatherRadarMap location={location} theme={theme} />
+        </div>
+      </div>
+
+      {/* 4. Winter Safety Checklist below */}
       <section
+        ref={checklistRef}
+        id="checklist-section"
         aria-labelledby="checklist-heading"
-        className="rounded-2xl border border-night-600 bg-night-900/90 p-5 sm:p-7"
+        className={`wc-scroll-reveal wc-surface-card scroll-mt-24 rounded-2xl border-2 bg-surface p-5 shadow-porch transition-all duration-500 ease-out sm:p-7 ${orangeCardBorder} ${
+          checklistVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-7'
+        }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-night-700 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-edge-subtle pb-4">
           <div>
-            <h2 id="checklist-heading" className="font-display text-2xl font-bold text-white">
-              Winter Safety Checklist
+            <h2
+              id="checklist-heading"
+              className="font-display text-[2rem] font-extrabold leading-tight text-ink"
+            >
+              Winter safety checklist
             </h2>
-            <p className="mt-1 text-base text-slate-300">
-              Tap each item as you verify your home is ready for freezing weather.
+            <p className="mt-1 text-[1.25rem] text-ink-muted">
+              Tap each box as you check your home.
             </p>
           </div>
-          <span className="inline-flex min-h-[40px] items-center rounded-xl border border-porch-400/50 bg-porch-500/15 px-4 py-1.5 text-base font-bold text-porch-300">
-            {completedCount} of {WINTER_CHECKLIST.length} checked
+          <span className="inline-flex min-h-[48px] items-center rounded-xl border border-amber-500/60 bg-amber-500/15 px-4 py-2 text-[1.25rem] font-extrabold text-accent-text">
+            {completedCount} of {WINTER_CHECKLIST.length} ready
           </span>
         </div>
 
-        <ul className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
-          {WINTER_CHECKLIST.map((item) => {
+        <ul className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+          {WINTER_CHECKLIST.map((item, idx) => {
             const isChecked = Boolean(checkedItems[item.id]);
+            const shouldAnimateTick = isChecked && lastTickedId === item.id;
             return (
-              <li key={item.id}>
+              <li
+                key={item.id}
+                style={{
+                  transitionDelay: checklistVisible ? `${idx * 65}ms` : '0ms',
+                }}
+                className={`wc-scroll-reveal transition-all duration-500 ease-out ${
+                  checklistVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => toggleChecklistItem(item.id)}
                   aria-pressed={isChecked}
-                  className={`flex min-h-[56px] w-full items-start gap-3.5 rounded-xl border p-4 text-left transition ${
+                  className={`wc-btn flex min-h-[64px] w-full items-start gap-4 rounded-2xl border p-4 text-left ${orangeCardBorder} ${
                     isChecked
-                      ? 'border-emerald-500/60 bg-emerald-950/35 text-slate-100'
-                      : 'border-night-600 bg-night-800/80 text-slate-100 hover:border-porch-400/60 hover:bg-night-800'
+                      ? isLight
+                        ? 'bg-emerald-50 text-emerald-950'
+                        : 'bg-emerald-950/35 text-white'
+                      : 'bg-surface-alt text-ink hover:bg-surface-hover'
                   }`}
                 >
                   {isChecked ? (
                     <CheckSquare
-                      className="mt-0.5 h-6 w-6 shrink-0 text-emerald-400"
+                      key={shouldAnimateTick ? `tick-${item.id}-pop` : `tick-${item.id}`}
+                      className={`mt-1 h-7 w-7 shrink-0 ${
+                        shouldAnimateTick ? 'wc-tick-animate ' : ''
+                      }${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}
                       aria-hidden="true"
                     />
                   ) : (
                     <Square
-                      className="mt-0.5 h-6 w-6 shrink-0 text-porch-300"
+                      className="mt-1 h-7 w-7 shrink-0 text-accent-text"
                       aria-hidden="true"
                     />
                   )}
-                  <span className="text-base leading-relaxed">
+                  <span className="text-[1.25rem] leading-snug">
                     <span className="sr-only">{isChecked ? 'Completed: ' : 'Not checked: '}</span>
                     {item.text}
                   </span>

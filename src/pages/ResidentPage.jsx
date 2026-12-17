@@ -1,0 +1,808 @@
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Car,
+  CheckCircle2,
+  CheckSquare,
+  Clock,
+  Edit3,
+  Flame,
+  HeartPulse,
+  Home,
+  MessageSquarePlus,
+  PhoneCall,
+  Pill,
+  ShieldAlert,
+  Square,
+  User,
+  Utensils,
+  X,
+  ZapOff,
+} from 'lucide-react';
+import {
+  getCurrentResident,
+  registerResident,
+  submitCheckIn,
+} from '../services/data';
+import { formatLocationDateTime } from '../utils/formatTime';
+
+const HELP_CHOICES = [
+  { id: 'No heat', label: 'No heat', icon: Flame },
+  { id: 'Medical problem', label: 'Medical problem', icon: HeartPulse },
+  { id: 'Food or water', label: 'Food or water', icon: Utensils },
+  { id: 'Medication', label: 'Medication', icon: Pill },
+  { id: 'Power outage', label: 'Power outage', icon: ZapOff },
+  { id: 'Transport to a shelter', label: 'Transport to a shelter', icon: Car },
+  { id: 'Something else', label: 'Something else', icon: MessageSquarePlus },
+];
+
+function getStatusStyles(statusKey, isLight) {
+  switch (statusKey) {
+    case 'safe':
+      return {
+        card: isLight
+          ? 'border-emerald-700 bg-emerald-50'
+          : 'border-emerald-500/60 bg-emerald-950/30',
+        pill: 'bg-emerald-500 text-slate-950',
+        icon: CheckCircle2,
+      };
+    case 'due':
+      return {
+        card: isLight
+          ? 'border-amber-700 bg-amber-50'
+          : 'border-amber-400/70 bg-amber-950/35',
+        pill: 'bg-amber-400 text-slate-950',
+        icon: Clock,
+      };
+    case 'missed':
+      return {
+        card: isLight ? 'border-red-700 bg-red-50' : 'border-red-500/70 bg-red-950/45',
+        pill: 'bg-red-600 text-white',
+        icon: AlertTriangle,
+      };
+    case 'needs_help':
+    default:
+      return {
+        card: isLight ? 'border-red-700 bg-red-50' : 'border-red-500/80 bg-red-950/60',
+        pill: 'bg-red-600 text-white',
+        icon: ShieldAlert,
+      };
+  }
+}
+
+function ToggleRow({ id, label, hint, icon: Icon, checked, onChange }) {
+  return (
+    <label
+      htmlFor={id}
+      className={`wc-btn flex min-h-[56px] cursor-pointer items-center justify-between gap-3 rounded-xl border-2 p-4 ${
+        checked
+          ? 'border-amber-500 bg-amber-500/15 text-ink'
+          : 'border-edge bg-canvas text-ink hover:bg-surface-alt'
+      }`}
+    >
+      <span className="flex min-w-0 items-start gap-3">
+        <input
+          id={id}
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          className="mt-1 h-5 w-5 shrink-0 accent-amber-500"
+        />
+        <span className="min-w-0">
+          <span className="flex items-center gap-2 text-base font-bold text-ink">
+            <Icon className="h-5 w-5 shrink-0 text-accent-text" aria-hidden="true" />
+            <span>{label}</span>
+          </span>
+          {hint && <span className="mt-0.5 block text-sm text-ink-muted">{hint}</span>}
+        </span>
+      </span>
+
+      <span
+        className={`shrink-0 rounded-lg px-3 py-1 text-sm font-extrabold ${
+          checked ? 'bg-amber-400 text-slate-950' : 'bg-surface-alt text-ink-muted'
+        }`}
+      >
+        {checked ? 'Yes' : 'No'}
+      </span>
+    </label>
+  );
+}
+
+export default function ResidentPage({ location, theme }) {
+  const [resident, setResident] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [isEditing, setIsEditing] = useState(false);
+
+  const [name, setName] = useState('');
+  const [neighbourhood, setNeighbourhood] = useState('');
+  const [livesAlone, setLivesAlone] = useState(false);
+  const [hasHeating, setHasHeating] = useState(true);
+  const [usesMedicalEquipment, setUsesMedicalEquipment] = useState(false);
+
+  const [errors, setErrors] = useState({});
+  const [saving, setSaving] = useState(false);
+  const [checkingIn, setCheckingIn] = useState(false);
+  const [actionError, setActionError] = useState('');
+
+  // Help request dialog state
+  const [helpDialogOpen, setHelpDialogOpen] = useState(false);
+  const [selectedHelpChoices, setSelectedHelpChoices] = useState([]);
+  const [otherHelpText, setOtherHelpText] = useState('');
+  const [helpDialogError, setHelpDialogError] = useState('');
+
+  const isLight = theme === 'light';
+
+  useEffect(() => {
+    let active = true;
+    getCurrentResident()
+      .then((current) => {
+        if (!active) return;
+        if (current) {
+          setResident(current);
+          setName(current.name);
+          setNeighbourhood(current.area);
+          setLivesAlone(Boolean(current.livesAlone));
+          setHasHeating(Boolean(current.hasHeating));
+          setUsesMedicalEquipment(Boolean(current.usesMedicalEquipment));
+        }
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!helpDialogOpen) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setHelpDialogOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [helpDialogOpen]);
+
+  function openEditForm() {
+    if (!resident) return;
+    setName(resident.name);
+    setNeighbourhood(resident.area);
+    setLivesAlone(Boolean(resident.livesAlone));
+    setHasHeating(Boolean(resident.hasHeating));
+    setUsesMedicalEquipment(Boolean(resident.usesMedicalEquipment));
+    setErrors({});
+    setActionError('');
+    setIsEditing(true);
+  }
+
+  function openHelpDialog() {
+    setSelectedHelpChoices(resident?.helpRequest?.choices || []);
+    setOtherHelpText(resident?.helpRequest?.otherText || '');
+    setHelpDialogError('');
+    setHelpDialogOpen(true);
+  }
+
+  function toggleHelpChoice(choiceId) {
+    setHelpDialogError('');
+    setSelectedHelpChoices((prev) =>
+      prev.includes(choiceId) ? prev.filter((item) => item !== choiceId) : [...prev, choiceId]
+    );
+  }
+
+  async function handleFormSubmit(event) {
+    event.preventDefault();
+    const nextErrors = {};
+
+    if (!name.trim()) {
+      nextErrors.name = 'Please enter your name.';
+    }
+    if (!neighbourhood.trim()) {
+      nextErrors.neighbourhood = 'Please enter your neighbourhood.';
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+
+    setErrors({});
+    setActionError('');
+    setSaving(true);
+
+    try {
+      const saved = await registerResident({
+        name: name.trim(),
+        area: neighbourhood.trim(),
+        livesAlone,
+        hasHeating,
+        usesMedicalEquipment,
+      });
+      setResident(saved);
+      setIsEditing(false);
+    } catch (err) {
+      setActionError(err?.message || 'Could not save your details. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleOkCheckIn() {
+    if (!resident) return;
+    setActionError('');
+    setCheckingIn(true);
+    try {
+      const updated = await submitCheckIn(resident.id, 'ok');
+      setResident(updated);
+    } catch (err) {
+      setActionError(err?.message || 'Could not save your check-in. Please try again.');
+    } finally {
+      setCheckingIn(false);
+    }
+  }
+
+  async function handleSendHelpRequest(event) {
+    event.preventDefault();
+    if (!resident) return;
+
+    if (selectedHelpChoices.length === 0) {
+      setHelpDialogError('Choose at least one option, or press Cancel.');
+      return;
+    }
+
+    if (
+      selectedHelpChoices.includes('Something else') &&
+      selectedHelpChoices.length === 1 &&
+      !otherHelpText.trim()
+    ) {
+      setHelpDialogError('Please type a short note describing what help you need.');
+      return;
+    }
+
+    setHelpDialogError('');
+    setActionError('');
+    setCheckingIn(true);
+    try {
+      const updated = await submitCheckIn(resident.id, 'needs_help', {
+        choices: selectedHelpChoices,
+        otherText: selectedHelpChoices.includes('Something else') ? otherHelpText.trim() : '',
+      });
+      setResident(updated);
+      setHelpDialogOpen(false);
+    } catch (err) {
+      setHelpDialogError(err?.message || 'Could not save your request. Please try again.');
+    } finally {
+      setCheckingIn(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="mx-auto w-full max-w-2xl rounded-2xl border border-edge bg-surface p-6 text-lg text-ink">
+        Loading your resident check-in profile...
+      </div>
+    );
+  }
+
+  const showForm = !resident || isEditing;
+  const cityLabel = location?.displayName || location?.shortName || 'Your location';
+
+  if (showForm) {
+    return (
+      <div className="mx-auto w-full max-w-2xl space-y-6">
+        <section className="wc-card-enter wc-surface-card rounded-2xl border-2 border-edge bg-surface p-5 shadow-porch sm:p-8">
+          <div className="space-y-2">
+            <span className="inline-flex items-center gap-2 rounded-full border border-amber-500/60 bg-amber-500/15 px-3.5 py-1 text-sm font-bold text-accent-text">
+              {cityLabel}
+            </span>
+            <h1 className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
+              {isEditing ? 'Edit your details' : 'Resident registration'}
+            </h1>
+            <p className="text-base text-ink-muted">
+              Share a few details so check-ins reflect your home situation during cold weather.
+            </p>
+          </div>
+
+          <form onSubmit={handleFormSubmit} noValidate className="mt-6 space-y-5">
+            <div>
+              <label htmlFor="resident-name" className="block text-base font-bold text-ink">
+                Full name
+              </label>
+              <input
+                id="resident-name"
+                type="text"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (errors.name) setErrors((prev) => ({ ...prev, name: '' }));
+                }}
+                placeholder="e.g. Martha Kowalski"
+                aria-invalid={Boolean(errors.name)}
+                aria-describedby={errors.name ? 'resident-name-error' : undefined}
+                className={`mt-2 min-h-[48px] w-full rounded-xl border-2 bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted ${
+                  errors.name ? 'border-red-600' : 'border-edge focus:border-amber-500'
+                }`}
+              />
+              {errors.name && (
+                <p
+                  id="resident-name-error"
+                  role="alert"
+                  className={`mt-2 text-base font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}
+                >
+                  {errors.name}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="resident-neighbourhood"
+                className="block text-base font-bold text-ink"
+              >
+                Neighbourhood
+              </label>
+              <input
+                id="resident-neighbourhood"
+                type="text"
+                value={neighbourhood}
+                onChange={(e) => {
+                  setNeighbourhood(e.target.value);
+                  if (errors.neighbourhood) {
+                    setErrors((prev) => ({ ...prev, neighbourhood: '' }));
+                  }
+                }}
+                placeholder="e.g. West End, Oakwood, Northside"
+                aria-invalid={Boolean(errors.neighbourhood)}
+                aria-describedby={
+                  errors.neighbourhood ? 'resident-neighbourhood-error' : undefined
+                }
+                className={`mt-2 min-h-[48px] w-full rounded-xl border-2 bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted ${
+                  errors.neighbourhood ? 'border-red-600' : 'border-edge focus:border-amber-500'
+                }`}
+              />
+              {errors.neighbourhood && (
+                <p
+                  id="resident-neighbourhood-error"
+                  role="alert"
+                  className={`mt-2 text-base font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}
+                >
+                  {errors.neighbourhood}
+                </p>
+              )}
+            </div>
+
+            <fieldset className="space-y-3 pt-1">
+              <legend className="text-base font-bold text-ink">Household situation</legend>
+
+              <ToggleRow
+                id="resident-lives-alone"
+                label="I live alone"
+                hint="Helps identify residents without someone nearby."
+                icon={User}
+                checked={livesAlone}
+                onChange={setLivesAlone}
+              />
+
+              <ToggleRow
+                id="resident-has-heating"
+                label="My home has working heating"
+                hint="Turn off if your heat is out or unreliable."
+                icon={Flame}
+                checked={hasHeating}
+                onChange={setHasHeating}
+              />
+
+              <ToggleRow
+                id="resident-medical-equipment"
+                label="I use powered medical equipment"
+                hint="For example: oxygen concentrator, CPAP, or home dialysis."
+                icon={HeartPulse}
+                checked={usesMedicalEquipment}
+                onChange={setUsesMedicalEquipment}
+              />
+            </fieldset>
+
+            {actionError && (
+              <p
+                role="alert"
+                className={`rounded-xl border-2 p-3 text-base font-bold ${
+                  isLight
+                    ? 'border-red-700 bg-red-50 text-red-900'
+                    : 'border-red-400/70 bg-red-950/60 text-red-100'
+                }`}
+              >
+                {actionError}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-3 pt-2 sm:flex-row">
+              <button
+                type="submit"
+                disabled={saving}
+                className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center rounded-xl bg-amber-400 px-6 py-3.5 text-lg font-extrabold text-slate-950 shadow-porch hover:bg-amber-300 disabled:opacity-60 sm:flex-1"
+              >
+                {saving ? 'Saving...' : isEditing ? 'Save details' : 'Save & continue to check-in'}
+              </button>
+
+              {isEditing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditing(false);
+                    setErrors({});
+                    setActionError('');
+                  }}
+                  className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center rounded-xl border-2 border-edge bg-surface-alt px-6 py-3.5 text-base font-bold text-ink hover:bg-surface-hover sm:w-auto"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+        </section>
+      </div>
+    );
+  }
+
+  const statusMeta = resident.statusDisplay || { key: resident.status, label: 'Safe' };
+  const style = getStatusStyles(statusMeta.key, isLight);
+  const StatusIcon = style.icon;
+  const lastCheckInText =
+    formatLocationDateTime(resident.lastCheckInAt, location?.timezone) || 'Not checked in yet';
+  const nextCheckInText =
+    resident.status === 'needs_help'
+      ? 'Follow-up needed now'
+      : formatLocationDateTime(resident.nextCheckInAt, location?.timezone) || 'Due now';
+  const medicalSelectedInDialog = selectedHelpChoices.includes('Medical problem');
+  const otherSelectedInDialog = selectedHelpChoices.includes('Something else');
+
+  return (
+    <div className="mx-auto w-full max-w-2xl space-y-6">
+      {/* Resident Identity & Current Status Card */}
+      <section className={`wc-card-enter wc-surface-card rounded-2xl border-2 p-5 sm:p-7 ${style.card}`}>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 space-y-1">
+            <p className="text-sm font-bold uppercase tracking-wide text-ink-muted">
+              {cityLabel}
+            </p>
+            <h1 className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
+              {resident.name}
+            </h1>
+            <p className="inline-flex items-center gap-1.5 text-base font-bold text-ink-muted">
+              <Home className="h-4 w-4 shrink-0 text-accent-text" aria-hidden="true" />
+              <span>Neighbourhood: {resident.area}</span>
+            </p>
+          </div>
+
+          <span
+            className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-1.5 text-base font-extrabold ${style.pill}`}
+          >
+            <StatusIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span>Status: {statusMeta.label}</span>
+          </span>
+        </div>
+
+        {/* Saved Help Request Box (never claims anyone has been notified) */}
+        {resident.status === 'needs_help' && (
+          <div
+            role="alert"
+            className={`mt-5 space-y-3 rounded-xl border-2 p-4 ${
+              isLight
+                ? 'border-red-700 bg-white text-red-950'
+                : 'border-red-400 bg-night-950/90 text-slate-100'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-lg font-extrabold">Your request is saved.</p>
+              <a
+                href="tel:911"
+                className="wc-btn inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-base font-extrabold text-white hover:bg-red-500"
+              >
+                <PhoneCall className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>Call 911 in an emergency</span>
+              </a>
+            </div>
+
+            {resident.helpRequest?.choices?.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {resident.helpRequest.choices.map((choice) => (
+                  <span
+                    key={choice}
+                    className={`rounded-lg border px-3 py-1.5 text-sm font-extrabold ${
+                      isLight
+                        ? 'border-red-300 bg-red-50 text-red-950'
+                        : 'border-red-400/50 bg-red-950/70 text-red-100'
+                    }`}
+                  >
+                    {choice}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {resident.helpRequest?.otherText && (
+              <p className="text-base">
+                <strong>Note:</strong> {resident.helpRequest.otherText}
+              </p>
+            )}
+
+            {resident.helpRequest?.requestedAt && (
+              <p className="text-sm font-bold opacity-85">
+                Saved at:{' '}
+                {formatLocationDateTime(resident.helpRequest.requestedAt, location?.timezone)}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Last & Next Check-In Times */}
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-edge-subtle bg-surface p-4">
+            <p className="text-sm font-bold uppercase tracking-wide text-ink-muted">
+              Last check-in
+            </p>
+            <p className="mt-1 text-lg font-bold text-ink">{lastCheckInText}</p>
+          </div>
+
+          <div className="rounded-xl border border-edge-subtle bg-surface p-4">
+            <p className="text-sm font-bold uppercase tracking-wide text-ink-muted">
+              Next check-in
+            </p>
+            <p className="mt-1 text-lg font-bold text-accent-text">{nextCheckInText}</p>
+          </div>
+        </div>
+
+        {/* Household summary tags */}
+        <div className="mt-4 flex flex-wrap gap-2">
+          <span className="rounded-lg border border-edge-subtle bg-surface px-3 py-1.5 text-sm font-bold text-ink">
+            {resident.livesAlone ? 'Lives alone' : 'Lives with others'}
+          </span>
+          <span
+            className={`rounded-lg border px-3 py-1.5 text-sm font-bold ${
+              resident.hasHeating
+                ? 'border-edge-subtle bg-surface text-ink'
+                : isLight
+                  ? 'border-amber-700 bg-amber-100 text-amber-950'
+                  : 'border-amber-400/70 bg-amber-950/60 text-amber-200'
+            }`}
+          >
+            {resident.hasHeating ? 'Has working heating' : 'No working heating'}
+          </span>
+          {resident.usesMedicalEquipment && (
+            <span
+              className={`rounded-lg border px-3 py-1.5 text-sm font-bold ${
+                isLight
+                  ? 'border-amber-700 bg-amber-100 text-amber-950'
+                  : 'border-amber-400/70 bg-amber-950/60 text-amber-200'
+              }`}
+            >
+              Uses powered medical equipment
+            </span>
+          )}
+        </div>
+      </section>
+
+      {/* Large Check-In Buttons */}
+      <section
+        aria-labelledby="checkin-actions-heading"
+        className="wc-card-enter wc-delay-1 wc-surface-card rounded-2xl border-2 border-edge bg-surface p-5 sm:p-7"
+      >
+        <h2 id="checkin-actions-heading" className="font-display text-xl font-bold text-ink">
+          How are you doing right now?
+        </h2>
+        <p className="mt-1 text-base text-ink-muted">
+          Tap one button below to update your check-in status.
+        </p>
+
+        {actionError && (
+          <p
+            role="alert"
+            className={`mt-4 rounded-xl border-2 p-3 text-base font-bold ${
+              isLight
+                ? 'border-red-700 bg-red-50 text-red-900'
+                : 'border-red-400/70 bg-red-950/60 text-red-100'
+            }`}
+          >
+            {actionError}
+          </p>
+        )}
+
+        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <button
+            type="button"
+            disabled={checkingIn}
+            onClick={handleOkCheckIn}
+            className="wc-btn flex min-h-[80px] w-full flex-col items-center justify-center rounded-2xl bg-emerald-500 px-6 py-4 text-center text-slate-950 shadow-lg hover:bg-emerald-400 disabled:opacity-60"
+          >
+            <span className="flex items-center gap-2.5 text-2xl font-extrabold">
+              <CheckCircle2 className="h-7 w-7 shrink-0" aria-hidden="true" />
+              <span>I&apos;m OK</span>
+            </span>
+            <span className="mt-1 text-sm font-bold text-slate-900">
+              Marks Safe · clears any help request
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={checkingIn}
+            onClick={openHelpDialog}
+            className="wc-btn flex min-h-[80px] w-full flex-col items-center justify-center rounded-2xl border-2 border-red-300/70 bg-red-600 px-6 py-4 text-center text-white shadow-lg hover:bg-red-500 disabled:opacity-60"
+          >
+            <span className="flex items-center gap-2.5 text-2xl font-extrabold">
+              <AlertTriangle className="h-7 w-7 shrink-0" aria-hidden="true" />
+              <span>I need help</span>
+            </span>
+            <span className="mt-1 text-sm font-bold text-red-100">
+              Choose what help you need
+            </span>
+          </button>
+        </div>
+
+        <div className="mt-6 border-t border-edge-subtle pt-5">
+          <button
+            type="button"
+            onClick={openEditForm}
+            className="wc-btn inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface-alt px-5 py-3 text-base font-bold text-ink hover:border-amber-500 hover:bg-surface-hover sm:w-auto"
+          >
+            <Edit3 className="h-5 w-5 shrink-0 text-accent-text" aria-hidden="true" />
+            <span>Edit my details</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Help Options Dialog */}
+      {helpDialogOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setHelpDialogOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="help-dialog-title"
+            className="wc-card-enter max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border-2 border-edge bg-surface p-5 shadow-2xl sm:p-7"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-edge-subtle pb-4">
+              <div>
+                <h2
+                  id="help-dialog-title"
+                  className="font-display text-2xl font-extrabold text-ink sm:text-3xl"
+                >
+                  What help do you need?
+                </h2>
+                <p className="mt-1 text-base text-ink-muted">
+                  You can select more than one option.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHelpDialogOpen(false)}
+                aria-label="Close dialog"
+                className="wc-btn inline-flex min-h-[48px] min-w-[48px] shrink-0 items-center justify-center rounded-xl border border-edge bg-surface-alt text-ink hover:bg-surface-hover"
+              >
+                <X className="h-6 w-6" aria-hidden="true" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSendHelpRequest} className="mt-4 space-y-4">
+              {/* Immediate prominent Call 911 button when Medical problem is picked */}
+              {medicalSelectedInDialog && (
+                <div
+                  role="alert"
+                  className={`rounded-xl border-2 p-4 space-y-3 ${
+                    isLight
+                      ? 'border-red-700 bg-red-50 text-red-950'
+                      : 'border-red-400 bg-red-950/60 text-red-50'
+                  }`}
+                >
+                  <p className="text-lg font-extrabold">
+                    If this is a medical emergency, call 911 right now.
+                  </p>
+                  <a
+                    href="tel:911"
+                    className="wc-btn flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl bg-red-600 px-5 py-3 text-xl font-extrabold text-white hover:bg-red-500"
+                  >
+                    <PhoneCall className="h-6 w-6 shrink-0" aria-hidden="true" />
+                    <span>Call 911</span>
+                  </a>
+                </div>
+              )}
+
+              {/* Choice buttons */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {HELP_CHOICES.map(({ id, label, icon: Icon }) => {
+                  const isSelected = selectedHelpChoices.includes(id);
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => toggleHelpChoice(id)}
+                      className={`wc-btn flex min-h-[64px] w-full items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 text-left ${
+                        isSelected
+                          ? 'border-amber-500 bg-amber-400 text-slate-950 shadow-porch'
+                          : 'border-edge bg-surface-alt text-ink hover:border-amber-500 hover:bg-surface-hover'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Icon
+                          className={`h-6 w-6 shrink-0 ${
+                            isSelected ? 'text-slate-950' : 'text-accent-text'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="text-lg font-extrabold leading-tight">{label}</span>
+                      </span>
+                      {isSelected ? (
+                        <CheckSquare className="h-6 w-6 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Square className="h-6 w-6 shrink-0 opacity-60" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Short text box for "Something else" */}
+              {otherSelectedInDialog && (
+                <div className="pt-1">
+                  <label htmlFor="help-other-text" className="block text-base font-bold text-ink">
+                    Describe what else you need
+                  </label>
+                  <input
+                    id="help-other-text"
+                    type="text"
+                    maxLength={200}
+                    value={otherHelpText}
+                    onChange={(e) => {
+                      setOtherHelpText(e.target.value);
+                      if (helpDialogError) setHelpDialogError('');
+                    }}
+                    placeholder="Short note (e.g. extra blankets, generator help)"
+                    className="mt-2 min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
+                  />
+                </div>
+              )}
+
+              {helpDialogError && (
+                <p
+                  role="alert"
+                  className={`rounded-xl border-2 p-3 text-base font-bold ${
+                    isLight
+                      ? 'border-red-700 bg-red-50 text-red-900'
+                      : 'border-red-400/70 bg-red-950/60 text-red-100'
+                  }`}
+                >
+                  {helpDialogError}
+                </p>
+              )}
+
+              <div className="flex flex-col gap-3 border-t border-edge-subtle pt-4 sm:flex-row">
+                <button
+                  type="submit"
+                  disabled={checkingIn}
+                  className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center rounded-xl bg-red-600 px-6 py-3.5 text-lg font-extrabold text-white hover:bg-red-500 disabled:opacity-60 sm:flex-1"
+                >
+                  {checkingIn ? 'Saving...' : 'Send request'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHelpDialogOpen(false)}
+                  className="wc-btn inline-flex min-h-[56px] w-full items-center justify-center rounded-xl border-2 border-edge bg-surface-alt px-6 py-3.5 text-lg font-bold text-ink hover:bg-surface-hover sm:w-auto"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

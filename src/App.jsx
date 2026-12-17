@@ -1,23 +1,81 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import LocationGate from './components/LocationGate';
 import HomePage from './pages/HomePage';
+import ForecastPage from './pages/ForecastPage';
+import ResidentPage from './pages/ResidentPage';
 import ComingSoonPage from './pages/ComingSoonPage';
-import { getSavedLocation, saveLocation } from './services/data';
+import {
+  getLargerTextPreference,
+  getSavedLocation,
+  getThemePreference,
+  saveLocation,
+  setLargerTextPreference,
+  setThemePreference,
+} from './services/data';
+import { fetchTimezoneForCoords } from './services/weather';
+
+function ScrollManager() {
+  const { pathname, hash } = useLocation();
+
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const behavior = prefersReduced ? 'auto' : 'smooth';
+
+    if (hash) {
+      const target = document.getElementById(hash.slice(1));
+      if (target) {
+        target.scrollIntoView({ behavior, block: 'start' });
+        return;
+      }
+    }
+
+    window.scrollTo({ top: 0, behavior });
+  }, [pathname, hash]);
+
+  return null;
+}
 
 export default function App() {
   const [location, setLocation] = useState(null);
   const [loadingLocation, setLoadingLocation] = useState(true);
   const [isChangingLocation, setIsChangingLocation] = useState(false);
+  const [largerText, setLargerText] = useState(false);
+  const [theme, setTheme] = useState('dark');
+
+  useEffect(() => {
+    getLargerTextPreference().then((enabled) => {
+      setLargerText(enabled);
+      document.documentElement.classList.toggle('larger-text', enabled);
+    });
+
+    getThemePreference().then((savedTheme) => {
+      setTheme(savedTheme);
+      document.documentElement.setAttribute('data-theme', savedTheme);
+    });
+  }, []);
 
   useEffect(() => {
     let active = true;
     getSavedLocation()
-      .then((saved) => {
-        if (active) {
-          setLocation(saved);
-          setLoadingLocation(false);
+      .then(async (saved) => {
+        if (!active) return;
+        setLocation(saved);
+        setLoadingLocation(false);
+
+        if (saved && !saved.timezone) {
+          try {
+            const timezone = await fetchTimezoneForCoords(saved.lat, saved.lng);
+            if (active && timezone) {
+              const updated = await saveLocation({ ...saved, timezone });
+              if (active) setLocation(updated);
+            }
+          } catch {
+            // Keep existing location if timezone backfill is temporarily unavailable
+          }
         }
       })
       .catch(() => {
@@ -31,6 +89,20 @@ export default function App() {
     };
   }, []);
 
+  async function handleToggleLargerText() {
+    const next = !largerText;
+    setLargerText(next);
+    document.documentElement.classList.toggle('larger-text', next);
+    await setLargerTextPreference(next);
+  }
+
+  async function handleToggleTheme() {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    document.documentElement.setAttribute('data-theme', next);
+    await setThemePreference(next);
+  }
+
   async function handleSelectLocation(nextLocation) {
     const saved = await saveLocation(nextLocation);
     setLocation(saved);
@@ -39,8 +111,8 @@ export default function App() {
 
   if (loadingLocation) {
     return (
-      <div className="min-h-screen bg-night-950 porch-ambient text-slate-100 flex items-center justify-center px-4">
-        <p className="text-lg font-bold text-porch-300">Loading WarmCheck...</p>
+      <div className="min-h-screen bg-canvas porch-ambient text-ink flex items-center justify-center px-4">
+        <p className="text-xl font-bold text-accent-text">Loading WarmCheck...</p>
       </div>
     );
   }
@@ -51,33 +123,43 @@ export default function App() {
         currentLocation={location}
         onSelectLocation={handleSelectLocation}
         onCancel={location ? () => setIsChangingLocation(false) : null}
+        largerText={largerText}
+        onToggleLargerText={handleToggleLargerText}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
     );
   }
 
   return (
     <BrowserRouter>
+      <ScrollManager />
       <Layout
         location={location}
         onChangeLocation={() => setIsChangingLocation(true)}
+        largerText={largerText}
+        onToggleLargerText={handleToggleLargerText}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       >
         <Routes>
-          <Route path="/" element={<HomePage location={location} />} />
           <Route
-            path="/resident"
-            element={
-              <ComingSoonPage
-                title="Resident Check-In Page"
-                description={`Ready for Phase 2: resident registration form in ${location.displayName}, I'm OK / I need help buttons, and last/next check-in times.`}
-              />
-            }
+            path="/"
+            element={<HomePage location={location} largerText={largerText} theme={theme} />}
           />
+          <Route
+            path="/forecast"
+            element={<ForecastPage location={location} theme={theme} />}
+          />
+          <Route path="/resident" element={<ResidentPage location={location} theme={theme} />} />
           <Route
             path="/volunteer"
             element={
               <ComingSoonPage
                 title="Volunteer Dashboard"
                 description={`Ready for Phase 2: glowing porch-light map markers around ${location.displayName}, priority score list, contacted/resolved actions, and demo controls.`}
+                showHelpRequests
+                location={location}
               />
             }
           />

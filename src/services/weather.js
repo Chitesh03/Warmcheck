@@ -29,21 +29,45 @@ const WEATHER_CODE_LABELS = {
 function normalizeCityText(value) {
   return String(value || '')
     .toLowerCase()
-    .replace(/\./g, '')
+    .replace(/[.,]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export function getColdWarningLevel(tempF, feelsLikeF, locationName = 'your area') {
+export function formatUSCityDisplay(name, admin1) {
+  const rawName = String(name || '').trim();
+  const rawState = String(admin1 || '').trim();
+  const isDC =
+    /^district of columbia$/i.test(rawState) ||
+    /^d\.?c\.?$/i.test(rawState) ||
+    /\bd\.?c\.?$/i.test(rawName);
+
+  if (isDC) {
+    const cleanCity = rawName.replace(/,?\s*\bd\.?c\.?$/i, '').trim() || 'Washington';
+    return {
+      shortName: cleanCity,
+      state: 'DC',
+      displayName: `${cleanCity}, DC`,
+    };
+  }
+
+  return {
+    shortName: rawName,
+    state: rawState,
+    displayName: rawState ? `${rawName}, ${rawState}` : rawName,
+  };
+}
+
+export function getColdWarningLevel(tempF, feelsLikeF) {
   const effective = Math.min(tempF, feelsLikeF);
 
   if (effective <= 0) {
     return {
       level: 'extreme',
       badge: 'Extreme Cold Warning',
-      headline: `Dangerous sub-zero wind chill in ${locationName}`,
+      headline: 'Dangerous sub-zero wind chill',
       advice:
-        'Check in every 6 hours, stay indoors if possible, and alert a volunteer immediately if indoor heat drops.',
+        'Check in every 12 hours, stay indoors if possible, and seek warm shelter if indoor heat drops.',
     };
   }
 
@@ -51,7 +75,7 @@ export function getColdWarningLevel(tempF, feelsLikeF, locationName = 'your area
     return {
       level: 'severe',
       badge: 'Cold Snap Advisory',
-      headline: `Bitter freezing temperatures around ${locationName}`,
+      headline: 'Bitter freezing temperatures',
       advice:
         'Keep doors sealed, check space heaters safely, and verify powered medical devices have charged backups.',
     };
@@ -61,7 +85,7 @@ export function getColdWarningLevel(tempF, feelsLikeF, locationName = 'your area
     return {
       level: 'watch',
       badge: 'Winter Cold Watch',
-      headline: `Near-freezing winter conditions in ${locationName}`,
+      headline: 'Near-freezing winter conditions',
       advice:
         'Complete your scheduled check-in and confirm heating is working before nightfall.',
     };
@@ -70,7 +94,7 @@ export function getColdWarningLevel(tempF, feelsLikeF, locationName = 'your area
   return {
     level: 'mild',
     badge: 'Winter Readiness Active',
-    headline: `Winter monitoring is active for ${locationName}`,
+    headline: 'Above-freezing winter conditions',
     advice:
       'Temperatures are above freezing right now, but overnight drops happen fast. Keep emergency contacts handy.',
   };
@@ -98,12 +122,16 @@ export async function searchCities(query) {
   const filtered = results
     .filter((item) => {
       if (item.country_code !== 'US') return false;
-      const normalizedName = normalizeCityText(item.name);
-      return normalizedName.includes(normalizedQuery);
+      const formatted = formatUSCityDisplay(item.name, item.admin1);
+      const normalizedName = normalizeCityText(formatted.shortName);
+      const normalizedDisplay = normalizeCityText(formatted.displayName);
+      return (
+        normalizedName.includes(normalizedQuery) || normalizedDisplay.includes(normalizedQuery)
+      );
     })
     .sort((a, b) => {
-      const aNorm = normalizeCityText(a.name);
-      const bNorm = normalizeCityText(b.name);
+      const aNorm = normalizeCityText(formatUSCityDisplay(a.name, a.admin1).shortName);
+      const bNorm = normalizeCityText(formatUSCityDisplay(b.name, b.admin1).shortName);
 
       const aExact = aNorm === normalizedQuery ? 0 : 1;
       const bExact = bNorm === normalizedQuery ? 0 : 1;
@@ -117,20 +145,32 @@ export async function searchCities(query) {
     });
 
   return filtered.map((item) => {
-    const state = item.admin1 || '';
-    const displayName = state ? `${item.name}, ${state}` : item.name;
+    const formatted = formatUSCityDisplay(item.name, item.admin1);
 
     return {
       id: item.id,
-      name: item.name,
-      admin1: state,
+      name: formatted.shortName,
+      admin1: formatted.state,
       countryCode: 'US',
       population: item.population || 0,
-      displayName,
+      timezone: item.timezone || '',
+      displayName: formatted.displayName,
       lat: item.latitude,
       lng: item.longitude,
     };
   });
+}
+
+export async function fetchTimezoneForCoords(latitude, longitude) {
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
+    '&current=temperature_2m&timezone=auto';
+  const response = await fetch(url);
+  if (!response.ok) {
+    return '';
+  }
+  const payload = await response.json();
+  return payload?.timezone || '';
 }
 
 export async function verifyUSLocation(latitude, longitude) {
@@ -159,6 +199,10 @@ export async function verifyUSLocation(latitude, longitude) {
   const rel = payload?.properties?.relativeLocation?.properties;
   const city = rel?.city?.trim() || '';
   const state = rel?.state?.trim() || '';
+  let timezone = payload?.properties?.timeZone || '';
+  if (!timezone) {
+    timezone = await fetchTimezoneForCoords(roundedLat, roundedLng).catch(() => '');
+  }
 
   let displayName = 'Your location';
   let shortName = 'Your location';
@@ -177,9 +221,20 @@ export async function verifyUSLocation(latitude, longitude) {
     shortName,
     displayName,
     state,
+    timezone,
     countryCode: 'US',
     source: 'geolocation',
   };
+}
+
+function formatLocalClockTime(isoLocal) {
+  if (!isoLocal || isoLocal.length < 16) return '';
+  const hh = Number(isoLocal.slice(11, 13));
+  const mm = isoLocal.slice(14, 16);
+  if (Number.isNaN(hh)) return '';
+  const period = hh >= 12 ? 'PM' : 'AM';
+  const hour12 = hh % 12 === 0 ? 12 : hh % 12;
+  return `${hour12}:${mm} ${period}`;
 }
 
 export async function fetchLocationWeather(location) {
@@ -190,6 +245,7 @@ export async function fetchLocationWeather(location) {
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${location.lat}&longitude=${location.lng}` +
     '&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code' +
+    '&daily=sunrise,sunset&forecast_days=1' +
     '&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto';
 
   const response = await fetch(url);
@@ -208,17 +264,136 @@ export async function fetchLocationWeather(location) {
   const tempC = Math.round(((current.temperature_2m - 32) * 5) / 9);
   const windMph = Math.round(current.wind_speed_10m);
   const condition = WEATHER_CODE_LABELS[current.weather_code] || 'Winter conditions';
-  const label = location.displayName || location.shortName || 'Your location';
-  const warning = getColdWarningLevel(tempF, feelsLikeF, label);
+  const label = formatUSCityDisplay(
+    location.shortName || location.displayName || 'Your location',
+    location.state
+  ).displayName;
+  const warning = getColdWarningLevel(tempF, feelsLikeF);
+  const sunrise = formatLocalClockTime(payload?.daily?.sunrise?.[0]);
+  const sunset = formatLocalClockTime(payload?.daily?.sunset?.[0]);
 
   return {
     locationLabel: label,
+    timezone: payload.timezone || location.timezone || '',
     tempF,
     tempC,
     feelsLikeF,
     windMph,
     condition,
     observedAt: current.time,
+    sunrise,
+    sunset,
     warning,
+  };
+}
+
+export function getWeatherIconType(code) {
+  if (code === 0 || code === 1) return 'sun';
+  if (code === 2) return 'partly';
+  if (code === 3) return 'cloud';
+  if (code === 45 || code === 48) return 'fog';
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow';
+  if (code >= 95) return 'storm';
+  return 'rain';
+}
+
+function formatDayLabels(dateStr, index) {
+  const safeMidday = new Date(`${dateStr}T12:00:00Z`);
+  const dayName =
+    index === 0
+      ? 'Today'
+      : new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' }).format(safeMidday);
+  const fullDayName =
+    index === 0
+      ? 'Today'
+      : new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' }).format(safeMidday);
+  const shortDate = new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(safeMidday);
+
+  return { dayName, fullDayName, shortDate };
+}
+
+function formatHourLabel(hour24) {
+  if (hour24 === 0) return '12 AM';
+  if (hour24 < 12) return `${hour24} AM`;
+  if (hour24 === 12) return '12 PM';
+  return `${hour24 - 12} PM`;
+}
+
+function formatHourFullLabel(hour24) {
+  if (hour24 === 0) return '12:00 AM';
+  if (hour24 < 12) return `${hour24}:00 AM`;
+  if (hour24 === 12) return '12:00 PM';
+  return `${hour24 - 12}:00 PM`;
+}
+
+export async function fetchLocationForecast(location) {
+  if (!location || typeof location.lat !== 'number' || typeof location.lng !== 'number') {
+    throw new Error('Location coordinates are required');
+  }
+
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${location.lat}&longitude=${location.lng}` +
+    '&hourly=temperature_2m,precipitation_probability,precipitation,wind_speed_10m,weather_code' +
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min' +
+    '&forecast_days=8&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto';
+
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Forecast service returned ${response.status}`);
+  }
+
+  const payload = await response.json();
+  const daily = payload?.daily;
+  const hourly = payload?.hourly;
+  if (!daily?.time?.length || !hourly?.time?.length) {
+    throw new Error('Forecast data unavailable');
+  }
+
+  const hourlyByDate = new Map();
+  hourly.time.forEach((timeStr, idx) => {
+    const dateKey = timeStr.slice(0, 10);
+    const hourNum = Number(timeStr.slice(11, 13));
+    const point = {
+      timeStr,
+      hour: hourNum,
+      shortHour: formatHourLabel(hourNum),
+      fullHour: formatHourFullLabel(hourNum),
+      tempF: Math.round(hourly.temperature_2m[idx]),
+      precipChance: Math.round(hourly.precipitation_probability?.[idx] ?? 0),
+      precipIn: Number((hourly.precipitation?.[idx] ?? 0).toFixed(2)),
+      windMph: Math.round(hourly.wind_speed_10m?.[idx] ?? 0),
+      weatherCode: hourly.weather_code?.[idx] ?? 0,
+      condition: WEATHER_CODE_LABELS[hourly.weather_code?.[idx]] || 'Winter conditions',
+    };
+
+    if (!hourlyByDate.has(dateKey)) {
+      hourlyByDate.set(dateKey, []);
+    }
+    hourlyByDate.get(dateKey).push(point);
+  });
+
+  const days = daily.time.map((dateStr, idx) => {
+    const labels = formatDayLabels(dateStr, idx);
+    const code = daily.weather_code?.[idx] ?? 0;
+    return {
+      dateStr,
+      ...labels,
+      weatherCode: code,
+      iconType: getWeatherIconType(code),
+      condition: WEATHER_CODE_LABELS[code] || 'Winter conditions',
+      highF: Math.round(daily.temperature_2m_max[idx]),
+      lowF: Math.round(daily.temperature_2m_min[idx]),
+      hours: hourlyByDate.get(dateStr) || [],
+    };
+  });
+
+  return {
+    locationLabel: location.displayName || location.shortName || 'Your location',
+    timezone: payload.timezone || location.timezone || '',
+    days,
   };
 }
