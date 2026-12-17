@@ -1,4 +1,5 @@
 const CACHE_TTL_MS = 15 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 8000;
 const memoryCache = new Map();
 
 const US_STATE_NAMES = {
@@ -54,55 +55,41 @@ const US_STATE_NAMES = {
   WY: 'Wyoming',
 };
 
-const STATE_NAME_TO_CODE = Object.fromEntries(
-  Object.entries(US_STATE_NAMES).map(([code, name]) => [name.toLowerCase(), code])
-);
-
 const WINTER_EMERGENCY_PATTERNS = [
   /\bsnow\b/i,
-  /\bsnowstorms?\b/i,
   /\bblizzards?\b/i,
-  /\bice storms?\b/i,
-  /\bicy roads?\b/i,
-  /\bfreezing rain\b/i,
   /\bwinter storms?\b/i,
-  /\bextreme cold\b/i,
-  /\bhypothermia\b/i,
-  /\bcarbon monoxide\b/i,
+  /\bice storms?\b/i,
   /\bpower outages?\b/i,
   /\bhouse fires?\b/i,
-  /\bapartment fires?\b/i,
   /\bpileups?\b/i,
-  /\bweather crash(?:es)?\b/i,
-  /\broad closures?\b/i,
+  /\bcarbon monoxide\b/i,
 ];
 
 const EXCLUDED_TOPIC_PATTERNS = [
-  // Politics
-  /\b(election|elections|senate|senator|congress|congressional|democrat|democrats|democratic|republican|republicans|gop|white house|presidential|campaign|ballot|voters?|legislation|tariffs?|impeach(?:ment)?|caucus|governor|mayor|parliament|veto)\b/i,
-  // Business / Finance
+  /\b(election|elections|senate|senator|congress|congressional|democrat|democrats|democratic|republican|republicans|gop|white house|presidential|campaign|ballot|voters?|legislation|tariffs?|impeach(?:ment)?|caucus|parliament|veto)\b/i,
   /\b(stocks?|wall street|nasdaq|dow jones|earnings|quarterly|revenue|profits?|ipo|merger|acquisition|ceo|cfo|shareholders?|dividend|crypto|bitcoin|blockchain|startup|layoffs?|inflation|interest rates?|market rally)\b/i,
-  // Tech
   /\b(ai|artificial intelligence|chatgpt|openai|iphone|android|apple|google|microsoft|meta|nvidia|tesla|cybersecurity|ransomware|software|hardware|smartphone|data breach|semiconductors?|chipmakers?|tech giant)\b/i,
-  // Sports
-  /\b(nfl|nba|mlb|nhl|mls|ncaa|ufc|pga|fifa|olympics|super bowl|world series|playoffs?|championship|tournament|quarterback|touchdown|home run|hat trick|slam dunk|roster|draft pick|free agent|halftime|overtime|scoreboard|football|basketball|baseball|hockey|soccer|tennis|golf|esports)\b/i,
+  /\b(nfl|nba|mlb|nhl|mls|ncaa|ufc|pga|fifa|olympics|super bowl|world series|playoffs?|championship|tournament|quarterback|touchdown|home run|hat trick|slam dunk|roster|draft pick|free agent|halftime|overtime|scoreboard)\b/i,
 ];
 
-const EXCLUDED_URL_SEGMENT = /\/(politics|business|finance|markets|tech|technology|sports|nfl|nba|mlb|nhl)\//i;
-
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function decodeXmlEntities(text) {
+  return String(text || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .trim();
 }
 
-function parseGdeltDate(seendate) {
-  const raw = String(seendate || '').trim();
-  const match = raw.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
-  if (match) {
-    const [, y, m, d, hh, mm, ss] = match;
-    return `${y}-${m}-${d}T${hh}:${mm}:${ss}Z`;
-  }
-  const parsed = new Date(raw);
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+function extractTagValue(itemXml, tagName) {
+  const regex = new RegExp(`<${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tagName}>`, 'i');
+  const match = itemXml.match(regex);
+  return match ? decodeXmlEntities(match[1]) : '';
 }
 
 function normalizeUrlKey(rawUrl) {
@@ -129,39 +116,27 @@ function sanitizeTerm(value) {
     .trim();
 }
 
-function resolveStateMeta(state) {
+function expandState(state) {
   const clean = sanitizeTerm(state);
-  if (!clean) return { fullName: '', abbr: '' };
+  if (!clean) return '';
   const upper = clean.toUpperCase();
-  if (upper === 'DC' || /^district of columbia$/i.test(clean)) {
-    return { fullName: 'District of Columbia', abbr: 'DC' };
-  }
-  if (US_STATE_NAMES[upper]) {
-    return { fullName: US_STATE_NAMES[upper], abbr: upper };
-  }
-  return {
-    fullName: clean,
-    abbr: STATE_NAME_TO_CODE[clean.toLowerCase()] || '',
-  };
+  if (upper === 'DC') return 'DC';
+  return US_STATE_NAMES[upper] || clean;
 }
 
-function formatGdeltTerm(term) {
-  return /\s/.test(term) ? `"${term}"` : term;
-}
-
-export function buildGdeltQuery(city, state) {
+export function buildGoogleNewsQuery(city, state) {
   const cleanCity = sanitizeTerm(city);
-  const { fullName: fullState } = resolveStateMeta(state);
+  const fullState = expandState(state);
+  const locationParts = [`"${cleanCity}"`];
 
-  let locationClause = formatGdeltTerm(cleanCity);
   if (fullState && fullState.toLowerCase() !== cleanCity.toLowerCase()) {
-    locationClause = `(${formatGdeltTerm(cleanCity)} OR ${formatGdeltTerm(fullState)})`;
+    locationParts.push(`"${fullState}"`);
   }
 
   const hazardTerms =
-    '(snow OR snowstorm OR blizzard OR "ice storm" OR "icy road" OR "freezing rain" OR "winter storm" OR "extreme cold" OR hypothermia OR "carbon monoxide" OR "power outage" OR "house fire" OR "apartment fire" OR pileup OR "weather crash" OR "road closure")';
+    '(snow OR blizzard OR "winter storm" OR "ice storm" OR "power outage" OR "house fire" OR pileup OR "carbon monoxide")';
 
-  return `${locationClause} ${hazardTerms} sourcelang:english sourcecountry:US`;
+  return `${locationParts.join(' ')} ${hazardTerms} when:3d`;
 }
 
 export function matchesWinterEmergencyHeadline(title) {
@@ -169,56 +144,22 @@ export function matchesWinterEmergencyHeadline(title) {
   return WINTER_EMERGENCY_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-export function isExcludedTopic(title, url) {
+export function isExcludedTopic(title) {
   const text = String(title || '');
-  if (EXCLUDED_URL_SEGMENT.test(String(url || ''))) {
-    return true;
-  }
   return EXCLUDED_TOPIC_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-export function matchesLocationInHeadlineOrSource(title, sourceDomain, city, state) {
-  const cleanCity = sanitizeTerm(city);
-  const { fullName: fullState, abbr } = resolveStateMeta(state);
-  const headline = String(title || '');
-  const domain = String(sourceDomain || '').toLowerCase();
-  const compactDomain = domain.replace(/[^a-z0-9]/g, '');
+export function parseGoogleNewsRss(xmlText) {
+  const itemMatches = String(xmlText || '').match(/<item>[\s\S]*?<\/item>/gi) || [];
+  const parsedItems = [];
 
-  if (cleanCity) {
-    const cityRegex = new RegExp(`\\b${escapeRegex(cleanCity)}\\b`, 'i');
-    if (cityRegex.test(headline)) return true;
+  for (const itemXml of itemMatches) {
+    const rawTitle = extractTagValue(itemXml, 'title');
+    const url = extractTagValue(itemXml, 'link');
+    const pubDate = extractTagValue(itemXml, 'pubDate');
+    const sourceTag = extractTagValue(itemXml, 'source');
 
-    const compactCity = cleanCity.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (compactCity.length >= 4 && compactDomain.includes(compactCity)) return true;
-  }
-
-  if (fullState) {
-    const stateRegex = new RegExp(`\\b${escapeRegex(fullState)}\\b`, 'i');
-    if (stateRegex.test(headline)) return true;
-
-    const compactState = fullState.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (compactState.length >= 4 && compactDomain.includes(compactState)) return true;
-  }
-
-  if (abbr) {
-    // Match uppercase 2-letter state abbreviation as a whole word (e.g., "Chicago, IL" or "D.C." / "DC")
-    const abbrRegex =
-      abbr === 'DC' ? /\bD\.?C\.?\b/ : new RegExp(`\\b${escapeRegex(abbr)}\\b`);
-    if (abbrRegex.test(headline)) return true;
-  }
-
-  return false;
-}
-
-export function filterAndDeduplicateArticles(rawArticles, city, state) {
-  const seenUrls = new Set();
-  const seenTitles = new Set();
-  const stories = [];
-
-  for (const article of rawArticles) {
-    const title = String(article?.title || '').trim();
-    const url = String(article?.url || '').trim();
-    if (!title || !url) continue;
+    if (!rawTitle || !url) continue;
 
     let parsedUrl;
     try {
@@ -230,14 +171,50 @@ export function filterAndDeduplicateArticles(rawArticles, city, state) {
       continue;
     }
 
-    const source = String(article?.domain || parsedUrl.hostname.replace(/^www\./, '')).trim();
+    let title = rawTitle;
+    let source = sourceTag;
 
-    if (!matchesWinterEmergencyHeadline(title)) continue;
-    if (!matchesLocationInHeadlineOrSource(title, source, city, state)) continue;
-    if (isExcludedTopic(title, url)) continue;
+    if (!source) {
+      const suffixMatch = rawTitle.match(/^(.*)\s+-\s+([^-]+)$/);
+      if (suffixMatch) {
+        title = suffixMatch[1].trim();
+        source = suffixMatch[2].trim();
+      } else {
+        source = parsedUrl.hostname.replace(/^www\./, '');
+      }
+    } else {
+      const suffix = ` - ${source}`;
+      if (title.endsWith(suffix)) {
+        title = title.slice(0, -suffix.length).trim();
+      }
+    }
 
-    const urlKey = normalizeUrlKey(url);
-    const titleKey = normalizeTitleKey(title);
+    const publishedDate = pubDate ? new Date(pubDate) : null;
+    const publishedMs =
+      publishedDate && !Number.isNaN(publishedDate.getTime()) ? publishedDate.getTime() : 0;
+
+    parsedItems.push({
+      title,
+      source,
+      url,
+      seenAt: publishedMs ? new Date(publishedMs).toISOString() : null,
+      publishedMs,
+    });
+  }
+
+  // Sort newest first
+  parsedItems.sort((a, b) => b.publishedMs - a.publishedMs);
+
+  const seenUrls = new Set();
+  const seenTitles = new Set();
+  const stories = [];
+
+  for (const item of parsedItems) {
+    if (!matchesWinterEmergencyHeadline(item.title)) continue;
+    if (isExcludedTopic(item.title)) continue;
+
+    const urlKey = normalizeUrlKey(item.url);
+    const titleKey = normalizeTitleKey(item.title);
     if (seenUrls.has(urlKey) || (titleKey && seenTitles.has(titleKey))) {
       continue;
     }
@@ -247,10 +224,10 @@ export function filterAndDeduplicateArticles(rawArticles, city, state) {
 
     stories.push({
       id: urlKey,
-      title,
-      source,
-      url,
-      seenAt: parseGdeltDate(article?.seendate),
+      title: item.title,
+      source: item.source,
+      url: item.url,
+      seenAt: item.seenAt,
     });
 
     if (stories.length >= 8) break;
@@ -277,48 +254,38 @@ export default async function handler(req, res) {
     return;
   }
 
-  const query = buildGdeltQuery(city, state);
-  const gdeltUrl =
-    'https://api.gdeltproject.org/api/v2/doc/doc?' +
+  const q = buildGoogleNewsQuery(city, state);
+  const rssUrl =
+    'https://news.google.com/rss/search?' +
     new URLSearchParams({
-      query,
-      mode: 'ArtList',
-      maxrecords: '100',
-      format: 'json',
-      sort: 'DateDesc',
-      timespan: '72h',
+      q,
+      hl: 'en-US',
+      gl: 'US',
+      ceid: 'US:en',
     }).toString();
 
   try {
-    const response = await fetch(gdeltUrl, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(20000),
+    const response = await fetch(rssUrl, {
+      headers: { Accept: 'application/rss+xml, application/xml, text/xml' },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
-    if (response.status === 429) {
-      res.status(429).json({
-        error: 'News source rate limit reached. Please wait a few seconds and try again.',
-      });
-      return;
-    }
-
     if (!response.ok) {
-      res.status(502).json({ error: `GDELT returned status ${response.status}.` });
+      console.error(`[api/news] Google News RSS failed with status ${response.status} for "${q}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(502).json({ error: `Google News returned status ${response.status}.` });
       return;
     }
 
-    const rawText = await response.text();
-    let data;
-    try {
-      data = JSON.parse(rawText);
-    } catch {
-      res.status(502).json({ error: 'News service returned an unreadable response.' });
+    const xmlText = await response.text();
+    if (!xmlText.includes('<rss') && !xmlText.includes('<channel')) {
+      console.error('[api/news] Google News RSS returned unexpected non-RSS payload');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(502).json({ error: 'Google News returned an unexpected response.' });
       return;
     }
 
-    const rawArticles = Array.isArray(data?.articles) ? data.articles : [];
-    const stories = filterAndDeduplicateArticles(rawArticles, city, state);
-
+    const stories = parseGoogleNewsRss(xmlText);
     const payload = {
       city,
       state,
@@ -329,7 +296,9 @@ export default async function handler(req, res) {
     memoryCache.set(cacheKey, { storedAt: Date.now(), payload });
     res.setHeader('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=60');
     res.status(200).json(payload);
-  } catch {
-    res.status(502).json({ error: 'Unable to reach GDELT news service.' });
+  } catch (error) {
+    console.error('[api/news] Google News RSS request failed:', error?.message || error);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(502).json({ error: 'Unable to reach Google News RSS.' });
   }
 }

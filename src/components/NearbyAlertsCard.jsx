@@ -474,7 +474,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
               </span>
             </div>
             <p className="text-base font-bold text-ink-muted">
-              Updated every 15 minutes · Last checked: {newsUpdatedText}
+              Source: Google News · Updated every 15 minutes · Last checked: {newsUpdatedText}
             </p>
           </div>
 
@@ -524,7 +524,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
 
           {!newsLoading && !newsError && newsStories.length === 0 && (
             <p className="rounded-xl border border-edge-subtle bg-canvas p-4 text-[1.125rem] font-bold text-ink">
-              No recent winter emergency news found for this area
+              No recent winter emergency news found
             </p>
           )}
 
