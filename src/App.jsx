@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Layout from './components/Layout';
 import LocationGate from './components/LocationGate';
+import RoleGate from './components/RoleGate';
 import HomePage from './pages/HomePage';
 import ForecastPage from './pages/ForecastPage';
 import ResidentPage from './pages/ResidentPage';
 import VolunteerPage from './pages/VolunteerPage';
 import SheltersPage from './pages/SheltersPage';
 import ComingSoonPage from './pages/ComingSoonPage';
+import { clearSelectedRole, getSelectedRole } from './services/auth';
 import {
   getFontSizeMode,
   getHighContrastPreference,
@@ -45,7 +47,22 @@ function ScrollManager() {
   return null;
 }
 
+function PendingRouteRedirect({ targetRoute, onDone }) {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (targetRoute) {
+      navigate(targetRoute, { replace: true });
+      onDone();
+    }
+  }, [targetRoute, navigate, onDone]);
+
+  return null;
+}
+
 export default function App() {
+  const [selectedRole, setSelectedRoleState] = useState(() => getSelectedRole());
+  const [pendingRoute, setPendingRoute] = useState(null);
   const [location, setLocation] = useState(null);
   const [loadingLocation, setLoadingLocation] = useState(true);
   const [isChangingLocation, setIsChangingLocation] = useState(false);
@@ -152,11 +169,37 @@ export default function App() {
     setIsChangingLocation(false);
   }
 
+  function handleRoleComplete({ role, destination }) {
+    setSelectedRoleState(role);
+    if (destination) {
+      setPendingRoute(destination);
+    }
+  }
+
+  function handleSwitchRole() {
+    clearSelectedRole();
+    setSelectedRoleState(null);
+    setPendingRoute(null);
+  }
+
   if (loadingLocation) {
     return (
       <div className="min-h-screen bg-canvas porch-ambient text-ink flex items-center justify-center px-4">
         <p className="text-xl font-bold text-accent-text">Loading WarmCheck...</p>
       </div>
+    );
+  }
+
+  if (!selectedRole) {
+    return (
+      <RoleGate
+        location={location}
+        onComplete={handleRoleComplete}
+        largerText={largerText}
+        onToggleLargerText={handleToggleLargerText}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+      />
     );
   }
 
@@ -177,9 +220,11 @@ export default function App() {
   return (
     <BrowserRouter>
       <ScrollManager />
+      <PendingRouteRedirect targetRoute={pendingRoute} onDone={() => setPendingRoute(null)} />
       <Layout
         location={location}
         onChangeLocation={() => setIsChangingLocation(true)}
+        onSwitchRole={handleSwitchRole}
         largerText={largerText}
         fontSizeMode={fontSizeMode}
         onToggleLargerText={handleToggleLargerText}

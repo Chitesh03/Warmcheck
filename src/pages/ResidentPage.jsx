@@ -343,12 +343,18 @@ export default function ResidentPage({ location, theme }) {
       nextErrors.neighbourhood = 'Please enter your neighbourhood.';
     }
 
+    if (!emergencyContactName.trim()) {
+      nextErrors.emergencyContactName = 'Contact name is required';
+    }
+
     if (!emergencyContactRelationship.trim()) {
       nextErrors.emergencyContactRelationship = 'Relationship is required';
     }
 
     let formattedEmergencyPhone = '';
-    if (emergencyContactPhone.trim()) {
+    if (!emergencyContactPhone.trim()) {
+      nextErrors.emergencyContactPhone = 'Phone number is required';
+    } else {
       try {
         formattedEmergencyPhone = formatAndValidateUSPhone(emergencyContactPhone).formatted;
       } catch (err) {
@@ -570,23 +576,52 @@ export default function ResidentPage({ location, theme }) {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label htmlFor="resident-ec-name" className="block text-sm font-bold text-ink">
-                    Contact name
+                    Contact name{' '}
+                    <span className={isLight ? 'text-red-700' : 'text-red-400'} aria-hidden="true">
+                      *
+                    </span>
                   </label>
                   <input
                     id="resident-ec-name"
                     type="text"
+                    required
                     value={emergencyContactName}
-                    onChange={(e) => setEmergencyContactName(e.target.value)}
+                    onChange={(e) => {
+                      setEmergencyContactName(e.target.value);
+                      if (errors.emergencyContactName) {
+                        setErrors((prev) => ({ ...prev, emergencyContactName: '' }));
+                      }
+                    }}
                     placeholder="e.g. Sarah Kowalski"
-                    className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-edge bg-surface px-3.5 py-2 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
+                    aria-invalid={Boolean(errors.emergencyContactName)}
+                    aria-describedby={
+                      errors.emergencyContactName ? 'resident-ec-name-error' : undefined
+                    }
+                    className={`mt-1 min-h-[48px] w-full rounded-xl border-2 bg-surface px-3.5 py-2 text-base text-ink placeholder:text-ink-muted ${
+                      errors.emergencyContactName
+                        ? 'border-red-600'
+                        : 'border-edge focus:border-amber-500'
+                    }`}
                   />
+                  {errors.emergencyContactName && (
+                    <p
+                      id="resident-ec-name-error"
+                      role="alert"
+                      className={`mt-1 text-sm font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}
+                    >
+                      {errors.emergencyContactName}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label
                     htmlFor="resident-ec-relationship"
                     className="block text-sm font-bold text-ink"
                   >
-                    Relationship
+                    Relationship{' '}
+                    <span className={isLight ? 'text-red-700' : 'text-red-400'} aria-hidden="true">
+                      *
+                    </span>
                   </label>
                   <input
                     id="resident-ec-relationship"
@@ -624,11 +659,15 @@ export default function ResidentPage({ location, theme }) {
                 </div>
                 <div>
                   <label htmlFor="resident-ec-phone" className="block text-sm font-bold text-ink">
-                    Contact US phone
+                    Contact US phone{' '}
+                    <span className={isLight ? 'text-red-700' : 'text-red-400'} aria-hidden="true">
+                      *
+                    </span>
                   </label>
                   <input
                     id="resident-ec-phone"
                     type="tel"
+                    required
                     value={emergencyContactPhone}
                     onChange={(e) => {
                       setEmergencyContactPhone(e.target.value);
@@ -638,12 +677,18 @@ export default function ResidentPage({ location, theme }) {
                     }}
                     placeholder="(212) 555-0123"
                     aria-invalid={Boolean(errors.emergencyContactPhone)}
-                    className={`mt-1 min-h-[48px] w-full rounded-xl border-2 bg-surface px-3.5 py-2 text-base text-ink placeholder:text-ink-muted focus:border-amber-500 ${
-                      errors.emergencyContactPhone ? 'border-red-600' : 'border-edge'
+                    aria-describedby={
+                      errors.emergencyContactPhone ? 'resident-ec-phone-error' : undefined
+                    }
+                    className={`mt-1 min-h-[48px] w-full rounded-xl border-2 bg-surface px-3.5 py-2 text-base text-ink placeholder:text-ink-muted ${
+                      errors.emergencyContactPhone
+                        ? 'border-red-600'
+                        : 'border-edge focus:border-amber-500'
                     }`}
                   />
                   {errors.emergencyContactPhone && (
                     <p
+                      id="resident-ec-phone-error"
                       role="alert"
                       className={`mt-1 text-sm font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}
                     >

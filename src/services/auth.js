@@ -1,6 +1,34 @@
 const VOLUNTEER_SESSION_KEY = 'warmcheck_volunteer_session_v1';
 const VOLUNTEER_ACCOUNTS_KEY = 'warmcheck_volunteer_accounts_v1';
+const RESIDENT_SESSION_KEY = 'warmcheck_resident_session_v1';
+const RESIDENT_ACCOUNTS_KEY = 'warmcheck_resident_accounts_v1';
+const SELECTED_ROLE_KEY = 'warmcheck_selected_role_v1';
 const PBKDF2_ITERATIONS = 100000;
+
+export function getSelectedRole() {
+  try {
+    const val = window.localStorage.getItem(SELECTED_ROLE_KEY);
+    return val === 'resident' || val === 'volunteer' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSelectedRole(role) {
+  try {
+    if (role === 'resident' || role === 'volunteer') {
+      window.localStorage.setItem(SELECTED_ROLE_KEY, role);
+    } else {
+      window.localStorage.removeItem(SELECTED_ROLE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearSelectedRole() {
+  setSelectedRole(null);
+}
 
 export function normalizeVolunteerName(name) {
   return String(name || '')
@@ -79,7 +107,7 @@ async function createSaltedHash(password) {
 }
 
 export const INVALID_US_PHONE_MESSAGE = 'Enter a valid US phone number';
-export const INVALID_LOGIN_MESSAGE = 'Phone/Gmail or password is incorrect.';
+export const INVALID_LOGIN_MESSAGE = 'Gmail or password is incorrect.';
 
 /**
  * Extract 10 US phone digits ignoring +1 (or leading 1), spaces, dashes, and brackets.
@@ -326,36 +354,22 @@ export async function signUpVolunteer({
     isDemo: false,
   };
   writeSession(session);
+  setSelectedRole('volunteer');
   return session;
 }
 
-export async function signInVolunteer({ identifier, password }) {
-  const rawIdentifier = String(identifier ?? '').trim();
+export async function signInVolunteer({ email, identifier, password }) {
+  const rawEmail = String(email ?? identifier ?? '').trim().toLowerCase();
   const rawPassword = String(password || '');
 
-  if (!rawIdentifier || !rawPassword) {
+  if (!/^[^\s@]+@gmail\.com$/i.test(rawEmail) || !rawPassword) {
     throw new Error(INVALID_LOGIN_MESSAGE);
   }
 
   const accounts = readAccounts();
-  let account = null;
-
-  if (rawIdentifier.includes('@')) {
-    const targetEmail = rawIdentifier.toLowerCase();
-    account = accounts.find(
-      (acc) => String(acc.email || '').trim().toLowerCase() === targetEmail
-    );
-  } else {
-    const targetDigits = extractUSPhoneDigits(rawIdentifier);
-    if (!targetDigits) {
-      throw new Error(INVALID_LOGIN_MESSAGE);
-    }
-    account = accounts.find(
-      (acc) =>
-        acc.phoneDigits === targetDigits ||
-        (acc.phone && extractUSPhoneDigits(acc.phone) === targetDigits)
-    );
-  }
+  const account = accounts.find(
+    (acc) => String(acc.email || '').trim().toLowerCase() === rawEmail
+  );
 
   if (!account || !account.passwordSalt || !account.passwordHash) {
     throw new Error(INVALID_LOGIN_MESSAGE);
@@ -379,6 +393,7 @@ export async function signInVolunteer({ identifier, password }) {
     isDemo: false,
   };
   writeSession(session);
+  setSelectedRole('volunteer');
   return session;
 }
 
@@ -392,10 +407,81 @@ export async function signInDemoVolunteer() {
     isDemo: true,
   };
   writeSession(session);
+  setSelectedRole('volunteer');
   return session;
 }
 
 export async function signOutVolunteer() {
   writeSession(null);
   return { signedIn: false, name: '', age: null, email: '', phone: '', isDemo: false };
+}
+
+export async function signInResident({ email, password }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const rawPassword = String(password || '');
+
+  if (!/^[^\s@]+@gmail\.com$/i.test(cleanEmail) || rawPassword.length < 6) {
+    throw new Error(
+      'Please enter a valid @gmail.com address and a password of at least 6 characters.'
+    );
+  }
+
+  let residentAccounts = [];
+  try {
+    const raw = window.localStorage.getItem(RESIDENT_ACCOUNTS_KEY);
+    residentAccounts = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(residentAccounts)) residentAccounts = [];
+  } catch {
+    residentAccounts = [];
+  }
+
+  const existing = residentAccounts.find(
+    (acc) => String(acc.email || '').trim().toLowerCase() === cleanEmail
+  );
+
+  if (existing && existing.passwordSalt && existing.passwordHash) {
+    const candidateHash = await derivePasswordHash(
+      rawPassword,
+      hexToBytes(existing.passwordSalt)
+    );
+    if (!constantTimeEqualHex(candidateHash, existing.passwordHash)) {
+      throw new Error(INVALID_LOGIN_MESSAGE);
+    }
+  } else {
+    const { saltHex, hashHex } = await createSaltedHash(rawPassword);
+    const updated = [
+      ...residentAccounts,
+      {
+        id: `res-acc-${Date.now()}`,
+        email: cleanEmail,
+        passwordSalt: saltHex,
+        passwordHash: hashHex,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    try {
+      window.localStorage.setItem(RESIDENT_ACCOUNTS_KEY, JSON.stringify(updated));
+    } catch {
+      // Ignore quota error
+    }
+  }
+
+  const session = { signedIn: true, email: cleanEmail };
+  try {
+    window.localStorage.setItem(RESIDENT_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore quota error
+  }
+  setSelectedRole('resident');
+  return session;
+}
+
+export async function signOutResident() {
+  try {
+    window.localStorage.removeItem(RESIDENT_SESSION_KEY);
+  } catch {
+    // Ignore
+  }
+  clearSelectedRole();
+  return { signedIn: false, email: '' };
 }

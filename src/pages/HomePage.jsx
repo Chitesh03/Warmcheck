@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import WeatherRadarMap from '../components/WeatherRadarMap';
 import NearbyAlertsCard from '../components/NearbyAlertsCard';
-import ReadinessQuizCard from '../components/ReadinessQuizCard';
 import { dismissColdBanner, isColdBannerDismissed } from '../services/data';
 import { fetchLocationWeather, formatUSCityDisplay } from '../services/weather';
 import { formatLocationClock } from '../utils/formatTime';
@@ -414,9 +413,6 @@ export default function HomePage({ location, theme, lang = 'en' }) {
           <WeatherRadarMap location={location} theme={theme} />
         </div>
       </div>
-
-      {/* Interactive "Am I ready?" 5-Question Quiz */}
-      <ReadinessQuizCard theme={theme} orangeCardBorder={orangeCardBorder} />
 
       {/* Unified Nearby Alerts (Weather, Wildfires within 100 miles, and News) */}
       <NearbyAlertsCard

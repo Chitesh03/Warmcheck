@@ -26,6 +26,7 @@ const NAV_ITEMS = [
 export default function Layout({
   location,
   onChangeLocation,
+  onSwitchRole,
   largerText,
   fontSizeMode = 'default',
   onToggleLargerText,
@@ -270,7 +271,18 @@ export default function Layout({
       <footer className="hidden md:block border-t border-edge-subtle bg-canvas/90 py-4 text-sm text-ink-muted wc-surface-card">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 xl:px-8">
           <p>{t(lang, 'footerTagline')}</p>
-          <p>{t(lang, 'footerDemoNote')}</p>
+          <div className="flex flex-wrap items-center gap-4">
+            {onSwitchRole && (
+              <button
+                type="button"
+                onClick={onSwitchRole}
+                className="font-bold text-accent-text underline underline-offset-2 hover:opacity-85"
+              >
+                Switch role
+              </button>
+            )}
+            <p>{t(lang, 'footerDemoNote')}</p>
+          </div>
         </div>
       </footer>
 
