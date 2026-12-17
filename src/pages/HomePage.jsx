@@ -354,15 +354,15 @@ export default function HomePage({ location, theme }) {
         </div>
       </div>
 
-      {/* Unified Nearby Alerts (Weather + Wildfires within 100 miles) replacing Winter safety checklist */}
+      {/* Interactive "Am I ready?" 5-Question Quiz */}
+      <ReadinessQuizCard theme={theme} orangeCardBorder={orangeCardBorder} />
+
+      {/* Unified Nearby Alerts (Weather, Wildfires within 100 miles, and News) */}
       <NearbyAlertsCard
         location={location}
         theme={theme}
         orangeCardBorder={orangeCardBorder}
       />
-
-      {/* Interactive "Am I ready?" 5-Question Quiz */}
-      <ReadinessQuizCard theme={theme} orangeCardBorder={orangeCardBorder} />
     </div>
   );
 }
