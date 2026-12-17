@@ -141,7 +141,7 @@ function HourlyChart({ hours, activeTab, isLight, isNarrowPhone, selectedHourIdx
       </div>
 
       {/* SVG Graph */}
-      <div className="w-full rounded-xl border border-edge-subtle bg-canvas p-2 sm:p-3">
+      <div className="w-full overflow-hidden rounded-xl border border-edge-subtle bg-canvas p-2 sm:p-3">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           role="img"

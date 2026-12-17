@@ -397,3 +397,181 @@ export async function fetchLocationForecast(location) {
     days,
   };
 }
+
+export async function fetchActiveAlerts(location) {
+  if (!location || typeof location.lat !== 'number' || typeof location.lng !== 'number') {
+    throw new Error('Location coordinates are required');
+  }
+
+  const roundedLat = Number(location.lat).toFixed(4);
+  const roundedLng = Number(location.lng).toFixed(4);
+  const url = `https://api.weather.gov/alerts/active?point=${roundedLat},${roundedLng}`;
+
+  const response = await fetch(url, {
+    headers: {
+      Accept: 'application/geo+json',
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Alerts service returned ${response.status}`);
+  }
+
+  const payload = await response.json();
+  const features = Array.isArray(payload?.features) ? payload.features : [];
+
+  return features.map((feature, index) => {
+    const props = feature?.properties || {};
+    return {
+      id: feature?.id || props.id || `weather-alert-${index}`,
+      kind: 'weather',
+      event: props.event || 'Weather Alert',
+      headline: props.headline || props.event || 'Active weather alert',
+      severity: props.severity || 'Unknown',
+      timestamp: props.effective || props.sent || props.onset || null,
+      source: props.senderName || 'National Weather Service',
+      description: String(props.description || '').trim(),
+      instruction: String(props.instruction || '').trim(),
+    };
+  });
+}
+
+function haversineMiles(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const earthRadiusMiles = 3958.8;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return earthRadiusMiles * c;
+}
+
+export async function fetchNearbyWildfires(location) {
+  if (!location || typeof location.lat !== 'number' || typeof location.lng !== 'number') {
+    throw new Error('Location coordinates are required');
+  }
+
+  const params = new URLSearchParams({
+    where: "IncidentTypeCategory <> 'RX'",
+    geometry: `${location.lng},${location.lat}`,
+    geometryType: 'esriGeometryPoint',
+    spatialRel: 'esriSpatialRelIntersects',
+    distance: '100',
+    units: 'esriSRUnit_StatuteMile',
+    inSR: '4326',
+    outSR: '4326',
+    outFields:
+      'OBJECTID,IncidentName,IncidentTypeCategory,IncidentSize,DiscoveryAcres,FinalAcres,InitialResponseAcres,PercentContained,FireDiscoveryDateTime,ModifiedOnDateTime_dt,FireCause,IncidentShortDescription,POOCity,POOCounty,POOState',
+    f: 'json',
+  });
+
+  const url =
+    'https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/WFIGS_Incident_Locations_Current/FeatureServer/0/query?' +
+    params.toString();
+
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Wildfire service returned ${response.status}`);
+  }
+
+  const payload = await response.json();
+  if (payload?.error) {
+    throw new Error(payload.error.message || 'Wildfire service error');
+  }
+
+  const features = Array.isArray(payload?.features) ? payload.features : [];
+
+  return features
+    .filter((feature) => {
+      const attrs = feature?.attributes || {};
+      const cat = String(attrs.IncidentTypeCategory || '').toUpperCase();
+      const name = String(attrs.IncidentName || '');
+      return cat !== 'RX' && !/\bRX\b|prescribed/i.test(name);
+    })
+    .map((feature, index) => {
+      const attrs = feature?.attributes || {};
+      const geom = feature?.geometry;
+      const hasGeom = geom && typeof geom.y === 'number' && typeof geom.x === 'number';
+      const distanceMiles = hasGeom
+        ? haversineMiles(location.lat, location.lng, geom.y, geom.x)
+        : null;
+
+      const rawAcres =
+        attrs.IncidentSize ??
+        attrs.FinalAcres ??
+        attrs.DiscoveryAcres ??
+        attrs.InitialResponseAcres;
+      const acres =
+        typeof rawAcres === 'number' && !Number.isNaN(rawAcres) ? rawAcres : null;
+
+      const rawContained = attrs.PercentContained;
+      const containment =
+        typeof rawContained === 'number' && !Number.isNaN(rawContained)
+          ? Math.round(rawContained)
+          : null;
+
+      let severity = 'Minor';
+      if ((acres !== null && acres >= 1000) || (acres !== null && acres >= 100 && containment !== null && containment < 25)) {
+        severity = 'Severe';
+      } else if ((acres !== null && acres >= 100) || (containment !== null && containment < 50)) {
+        severity = 'Moderate';
+      }
+
+      const rawTs = attrs.ModifiedOnDateTime_dt || attrs.FireDiscoveryDateTime;
+      const timestamp =
+        typeof rawTs === 'number' && !Number.isNaN(rawTs) ? new Date(rawTs).toISOString() : null;
+      const discoveryTimestamp =
+        typeof attrs.FireDiscoveryDateTime === 'number' && !Number.isNaN(attrs.FireDiscoveryDateTime)
+          ? new Date(attrs.FireDiscoveryDateTime).toISOString()
+          : null;
+
+      const areaParts = [
+        attrs.POOCity,
+        attrs.POOCounty ? `${attrs.POOCounty} County` : null,
+        attrs.POOState ? String(attrs.POOState).replace(/^US-/, '') : null,
+      ].filter(Boolean);
+
+      return {
+        id: `fire-${attrs.OBJECTID ?? index}`,
+        kind: 'fire',
+        name: attrs.IncidentName || 'Unnamed wildfire',
+        severity,
+        distanceMiles,
+        acres,
+        containment,
+        timestamp,
+        discoveryTimestamp,
+        source: 'NIFC / WFIGS',
+        areaLabel: areaParts.join(', '),
+        cause: attrs.FireCause || '',
+        description: String(attrs.IncidentShortDescription || '').trim(),
+      };
+    })
+    .sort((a, b) => (a.distanceMiles ?? 999) - (b.distanceMiles ?? 999));
+}
+
+export async function fetchLocalNews(location) {
+  const city = String(location?.shortName || location?.displayName || '').split(',')[0].trim();
+  if (!city) {
+    throw new Error('City is required for local news');
+  }
+
+  const state = String(location?.state || '').trim();
+  const params = new URLSearchParams({ city });
+  if (state) {
+    params.set('state', state);
+  }
+
+  const response = await fetch(`/api/news?${params.toString()}`);
+  if (!response.ok) {
+    throw new Error(`News service returned ${response.status}`);
+  }
+
+  const payload = await response.json();
+  return {
+    stories: Array.isArray(payload?.stories) ? payload.stories : [],
+    fetchedAt: payload?.fetchedAt || new Date().toISOString(),
+  };
+}

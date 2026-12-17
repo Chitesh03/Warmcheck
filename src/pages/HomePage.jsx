@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Building2,
   CalendarDays,
-  CheckSquare,
   Clock,
   PhoneCall,
   RefreshCw,
   ShieldAlert,
-  Square,
   Sunrise,
   Sunset,
   ThermometerSnowflake,
@@ -17,37 +15,10 @@ import {
   Wind,
 } from 'lucide-react';
 import WeatherRadarMap from '../components/WeatherRadarMap';
-import { fetchLocationWeather } from '../services/weather';
+import NearbyAlertsCard from '../components/NearbyAlertsCard';
+import ReadinessQuizCard from '../components/ReadinessQuizCard';
+import { fetchLocationWeather, formatUSCityDisplay } from '../services/weather';
 import { formatLocationClock } from '../utils/formatTime';
-
-const CHECKLIST_STORAGE_KEY = 'warmcheck_safety_checklist_v1';
-
-const WINTER_CHECKLIST = [
-  {
-    id: 'heat',
-    text: 'Keep indoor heat at 68°F (20°C) or higher.',
-  },
-  {
-    id: 'heaters',
-    text: 'Keep space heaters 3 feet from curtains and bedding.',
-  },
-  {
-    id: 'medical',
-    text: 'Charge backup batteries for oxygen or CPAP devices.',
-  },
-  {
-    id: 'supplies',
-    text: 'Keep a flashlight, blankets, water, and medicines nearby.',
-  },
-  {
-    id: 'pipes',
-    text: 'Let faucets drip slowly overnight in freezing weather.',
-  },
-  {
-    id: 'checkin',
-    text: 'Check in every 12 hours so neighbors know you are safe.',
-  },
-];
 
 function getWarningStyles(level, isLight) {
   switch (level) {
@@ -79,57 +50,19 @@ function getWarningStyles(level, isLight) {
   }
 }
 
-function readSavedChecklist() {
-  try {
-    const raw = window.localStorage.getItem(CHECKLIST_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
 export default function HomePage({ location, theme }) {
   const [now, setNow] = useState(() => new Date());
   const [weather, setWeather] = useState(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
   const [weatherError, setWeatherError] = useState('');
-  const [checkedItems, setCheckedItems] = useState(readSavedChecklist);
-  const [lastTickedId, setLastTickedId] = useState(null);
-  const [checklistVisible, setChecklistVisible] = useState(false);
-  const checklistRef = useRef(null);
 
   const isLight = theme === 'light';
   const orangeCardBorder = isLight ? 'border-amber-600' : 'border-amber-400/80';
-  const locationLabel = location?.displayName || location?.shortName || 'Your location';
+  const locationLabel = formatUSCityDisplay(
+    location?.shortName || location?.displayName || 'Your location',
+    location?.state
+  ).displayName;
   const activeTimeZone = location?.timezone || weather?.timezone || '';
-
-  useEffect(() => {
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced || typeof IntersectionObserver === 'undefined') {
-      setChecklistVisible(true);
-      return undefined;
-    }
-
-    const node = checklistRef.current;
-    if (!node) {
-      setChecklistVisible(true);
-      return undefined;
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setChecklistVisible(true);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.1 }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     const timerId = window.setInterval(() => {
@@ -160,24 +93,7 @@ export default function HomePage({ location, theme }) {
     loadWeather();
   }, [loadWeather]);
 
-  function toggleChecklistItem(id) {
-    setCheckedItems((prev) => {
-      const nextValue = !prev[id];
-      const next = { ...prev, [id]: nextValue };
-      if (nextValue) {
-        setLastTickedId(id);
-      }
-      try {
-        window.localStorage.setItem(CHECKLIST_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
-      }
-      return next;
-    });
-  }
-
   const clock = formatLocationClock(now, activeTimeZone);
-  const completedCount = WINTER_CHECKLIST.filter((item) => checkedItems[item.id]).length;
   const warningStyle = getWarningStyles(weather?.warning?.level || 'severe', isLight);
 
   return (
@@ -438,82 +354,15 @@ export default function HomePage({ location, theme }) {
         </div>
       </div>
 
-      {/* 4. Winter Safety Checklist below */}
-      <section
-        ref={checklistRef}
-        id="checklist-section"
-        aria-labelledby="checklist-heading"
-        className={`wc-scroll-reveal wc-surface-card scroll-mt-24 rounded-2xl border-2 bg-surface p-5 shadow-porch transition-all duration-500 ease-out sm:p-7 ${orangeCardBorder} ${
-          checklistVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-7'
-        }`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-edge-subtle pb-4">
-          <div>
-            <h2
-              id="checklist-heading"
-              className="font-display text-[2rem] font-extrabold leading-tight text-ink"
-            >
-              Winter safety checklist
-            </h2>
-            <p className="mt-1 text-[1.25rem] text-ink-muted">
-              Tap each box as you check your home.
-            </p>
-          </div>
-          <span className="inline-flex min-h-[48px] items-center rounded-xl border border-amber-500/60 bg-amber-500/15 px-4 py-2 text-[1.25rem] font-extrabold text-accent-text">
-            {completedCount} of {WINTER_CHECKLIST.length} ready
-          </span>
-        </div>
+      {/* Unified Nearby Alerts (Weather + Wildfires within 100 miles) replacing Winter safety checklist */}
+      <NearbyAlertsCard
+        location={location}
+        theme={theme}
+        orangeCardBorder={orangeCardBorder}
+      />
 
-        <ul className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
-          {WINTER_CHECKLIST.map((item, idx) => {
-            const isChecked = Boolean(checkedItems[item.id]);
-            const shouldAnimateTick = isChecked && lastTickedId === item.id;
-            return (
-              <li
-                key={item.id}
-                style={{
-                  transitionDelay: checklistVisible ? `${idx * 65}ms` : '0ms',
-                }}
-                className={`wc-scroll-reveal transition-all duration-500 ease-out ${
-                  checklistVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleChecklistItem(item.id)}
-                  aria-pressed={isChecked}
-                  className={`wc-btn flex min-h-[64px] w-full items-start gap-4 rounded-2xl border p-4 text-left ${orangeCardBorder} ${
-                    isChecked
-                      ? isLight
-                        ? 'bg-emerald-50 text-emerald-950'
-                        : 'bg-emerald-950/35 text-white'
-                      : 'bg-surface-alt text-ink hover:bg-surface-hover'
-                  }`}
-                >
-                  {isChecked ? (
-                    <CheckSquare
-                      key={shouldAnimateTick ? `tick-${item.id}-pop` : `tick-${item.id}`}
-                      className={`mt-1 h-7 w-7 shrink-0 ${
-                        shouldAnimateTick ? 'wc-tick-animate ' : ''
-                      }${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Square
-                      className="mt-1 h-7 w-7 shrink-0 text-accent-text"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="text-[1.25rem] leading-snug">
-                    <span className="sr-only">{isChecked ? 'Completed: ' : 'Not checked: '}</span>
-                    {item.text}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+      {/* Interactive "Am I ready?" 5-Question Quiz */}
+      <ReadinessQuizCard theme={theme} orangeCardBorder={orangeCardBorder} />
     </div>
   );
 }
