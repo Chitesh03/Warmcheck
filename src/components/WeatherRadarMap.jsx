@@ -71,17 +71,24 @@ export default function WeatherRadarMap({ location, theme }) {
     () =>
       L.divIcon({
         className: 'warmcheck-porch-pin',
-        html: `
+        html: isLight
+          ? `
           <div style="position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
             <span style="position:absolute;inset:0;border-radius:9999px;background:rgba(251,191,36,0.45);box-shadow:0 0 18px 6px rgba(245,158,11,0.8);"></span>
             <span style="position:relative;width:14px;height:14px;border-radius:9999px;background:#fbbf24;border:2px solid #fffbeb;"></span>
+          </div>
+        `
+          : `
+          <div style="position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
+            <span style="position:absolute;inset:0;border-radius:9999px;background:rgba(223,208,184,0.42);box-shadow:0 0 18px 6px rgba(148,137,121,0.75);"></span>
+            <span style="position:relative;width:14px;height:14px;border-radius:9999px;background:#dfd0b8;border:2px solid #222831;"></span>
           </div>
         `,
         iconSize: [28, 28],
         iconAnchor: [14, 14],
         popupAnchor: [0, -14],
       }),
-    []
+    [isLight]
   );
 
   const cityLabel = location?.displayName || location?.shortName || 'Your location';
