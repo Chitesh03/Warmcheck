@@ -279,6 +279,15 @@ async function fetchOrCreateProfile(user, fallback = {}) {
   }
 
   if (existing) {
+    const metaPhone = String(user.user_metadata?.phone || '').trim();
+    if (!existing.phone && metaPhone) {
+      try {
+        await supabase.from('profiles').update({ phone: metaPhone }).eq('id', user.id);
+      } catch {
+        // Non-blocking backfill
+      }
+      return { ...existing, phone: metaPhone };
+    }
     return existing;
   }
 
@@ -995,6 +1004,23 @@ export async function signInResident({ email, password }) {
   );
 
   let resolvedPhone = existing?.phone || '';
+  if (!resolvedPhone) {
+    try {
+      const curId = JSON.parse(
+        window.localStorage.getItem('warmcheck_current_resident_id_v1') || 'null'
+      );
+      const rawRes = window.localStorage.getItem('warmcheck_residents_v1');
+      const resList = rawRes ? JSON.parse(rawRes) : [];
+      if (curId && Array.isArray(resList)) {
+        const curRec = resList.find((r) => r.id === curId);
+        if (curRec?.phone) {
+          resolvedPhone = String(curRec.phone).trim();
+        }
+      }
+    } catch {
+      // Ignore storage read error
+    }
+  }
   let resolvedName = existing?.name || '';
   if (isPlaceholderDisplayName(resolvedName)) {
     try {

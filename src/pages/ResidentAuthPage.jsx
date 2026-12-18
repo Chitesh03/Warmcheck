@@ -173,13 +173,9 @@ export default function ResidentAuthPage({ location, onSelectLocation, theme }) 
     setLoginError('');
     setLoggingIn(true);
     try {
-      const nextSession = await signInResident({ email: loginEmail, password: loginPassword });
+      await signInResident({ email: loginEmail, password: loginPassword });
       setLoginPassword('');
-      if (!nextSession.phone) {
-        setNeedsPhoneStep(true);
-      } else {
-        navigate('/resident', { replace: true });
-      }
+      navigate('/resident', { replace: true });
     } catch (err) {
       setLoginError(err?.message || 'Email or password is incorrect.');
     } finally {
