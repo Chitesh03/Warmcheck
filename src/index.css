@@ -4,21 +4,6 @@
 
 @layer base {
   :root,
-  html[data-theme='dark'] {
-    --wc-canvas: 34 40 49;
-    --wc-surface: 57 62 70;
-    --wc-surface-alt: 45 50 58;
-    --wc-surface-hover: 72 78 88;
-    --wc-border: 148 137 121;
-    --wc-border-subtle: 98 93 86;
-    --wc-ink: 247 242 232;
-    --wc-ink-muted: 223 208 184;
-    --wc-accent-text: 223 208 184;
-    --wc-sky-text: 186 214 235;
-    --wc-shadow-porch: 0 0 28px rgba(148, 137, 121, 0.22);
-    color-scheme: dark;
-  }
-
   html[data-theme='light'] {
     --wc-canvas: 248 250 252;
     --wc-surface: 255 255 255;
@@ -32,6 +17,21 @@
     --wc-sky-text: 3 105 161;
     --wc-shadow-porch: 0 8px 24px rgba(15, 23, 42, 0.08);
     color-scheme: light;
+  }
+
+  html[data-theme='dark'] {
+    --wc-canvas: 8 13 23;
+    --wc-surface: 13 21 36;
+    --wc-surface-alt: 20 31 51;
+    --wc-surface-hover: 28 42 68;
+    --wc-border: 42 60 94;
+    --wc-border-subtle: 30 44 72;
+    --wc-ink: 248 250 252;
+    --wc-ink-muted: 203 213 225;
+    --wc-accent-text: 252 211 77;
+    --wc-sky-text: 125 211 252;
+    --wc-shadow-porch: 0 0 28px rgba(245, 158, 11, 0.2);
+    color-scheme: dark;
   }
 
   html {
@@ -104,11 +104,11 @@
   }
 }
 
-/* Warm slate + sand ambient glow in dark mode, clean daylight warmth in light mode */
+/* Warm porch-light ambient glow in dark mode, clean daylight warmth in light mode */
 .porch-ambient {
   background-image:
-    radial-gradient(640px circle at 15% 0%, rgba(223, 208, 184, 0.1), transparent 55%),
-    radial-gradient(540px circle at 85% 15%, rgba(148, 137, 121, 0.12), transparent 60%);
+    radial-gradient(600px circle at 15% 0%, rgba(245, 158, 11, 0.12), transparent 55%),
+    radial-gradient(500px circle at 85% 15%, rgba(56, 189, 248, 0.08), transparent 55%);
 }
 
 html[data-theme='light'] .porch-ambient {
@@ -204,63 +204,40 @@ html[data-theme='light'] .osm-base-tiles {
   outline-offset: 2px;
 }
 
-html[data-theme='dark']:not([data-contrast='high']) :focus-visible {
-  outline-color: #dfd0b8;
+/* Navbar links & wrappers: never draw outlines, box-shadows, or side borders */
+.wc-nav-wrapper,
+.wc-nav-wrapper:focus,
+.wc-nav-wrapper:focus-visible,
+.wc-nav-link,
+.wc-nav-link:hover,
+.wc-nav-link:focus,
+.wc-nav-link:focus-visible,
+.wc-nav-link:active,
+header nav a,
+header nav a:hover,
+header nav a:focus,
+header nav a:focus-visible,
+header nav a:active {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+  border-top: 0 !important;
+  border-left: 0 !important;
+  border-right: 0 !important;
+  text-decoration: none !important;
 }
 
-/* Dark-mode #222831 / #393E46 / #948979 / #DFD0B8 palette mapping */
-html[data-theme='dark']:not([data-contrast='high']) .bg-amber-400 {
-  background-color: #dfd0b8;
-  color: #222831;
+.wc-nav-link::before,
+.wc-nav-link::after,
+header nav a::before,
+header nav a::after {
+  content: none !important;
+  display: none !important;
 }
 
-html[data-theme='dark']:not([data-contrast='high']) .hover\:bg-amber-300:hover {
-  background-color: #ece1ce;
-  color: #222831;
-}
-
-html[data-theme='dark']:not([data-contrast='high']) .bg-amber-500\/20,
-html[data-theme='dark']:not([data-contrast='high']) .bg-amber-500\/15 {
-  background-color: rgba(148, 137, 121, 0.24);
-}
-
-html[data-theme='dark']:not([data-contrast='high']) .bg-amber-950\/45,
-html[data-theme='dark']:not([data-contrast='high']) .bg-amber-950\/35,
-html[data-theme='dark']:not([data-contrast='high']) .bg-amber-950\/25 {
-  background-color: rgba(148, 137, 121, 0.16);
-}
-
-html[data-theme='dark']:not([data-contrast='high']) .border-amber-400\/80,
-html[data-theme='dark']:not([data-contrast='high']) .border-amber-400\/70,
-html[data-theme='dark']:not([data-contrast='high']) .border-amber-400\/60,
-html[data-theme='dark']:not([data-contrast='high']) .border-amber-400\/50,
-html[data-theme='dark']:not([data-contrast='high']) .border-amber-400,
-html[data-theme='dark']:not([data-contrast='high']) .border-amber-500,
-html[data-theme='dark']:not([data-contrast='high']) .border-amber-500\/60,
-html[data-theme='dark']:not([data-contrast='high']) .border-amber-500\/50 {
-  border-color: #948979;
-}
-
-html[data-theme='dark']:not([data-contrast='high']) .hover\:border-amber-500:hover,
-html[data-theme='dark']:not([data-contrast='high']) .hover\:border-amber-400:hover,
-html[data-theme='dark']:not([data-contrast='high']) .focus\:border-amber-500:focus,
-html[data-theme='dark']:not([data-contrast='high']) .focus\:border-amber-400:focus {
-  border-color: #dfd0b8;
-}
-
-html[data-theme='dark']:not([data-contrast='high']) .ring-amber-500\/50 {
-  --tw-ring-color: rgba(223, 208, 184, 0.5);
-}
-
-html[data-theme='dark']:not([data-contrast='high']) .text-amber-300,
-html[data-theme='dark']:not([data-contrast='high']) .text-amber-400,
-html[data-theme='dark']:not([data-contrast='high']) .text-amber-500 {
-  color: #dfd0b8;
-}
-
-html[data-theme='dark']:not([data-contrast='high']) .text-amber-400.text-slate-950,
-html[data-theme='dark']:not([data-contrast='high']) .bg-amber-400 .text-slate-950 {
-  color: #222831;
+.wc-nav-link:focus-visible,
+header nav a:focus-visible {
+  background-color: rgba(245, 158, 11, 0.14);
 }
 
 /* Disable animations and smooth scrolling when user prefers reduced motion */

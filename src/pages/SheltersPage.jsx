@@ -613,7 +613,7 @@ export default function SheltersPage({ location, theme }) {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search name, street, or neighborhood..."
+              placeholder="Search name, city, street, or neighborhood..."
               className="min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas py-2.5 pl-11 pr-4 text-base text-ink placeholder-ink-muted/70 focus:border-amber-400 focus:outline-none"
             />
           </div>

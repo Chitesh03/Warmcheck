@@ -11,9 +11,11 @@ import {
 } from 'lucide-react';
 import {
   formatAndValidateUSPhone,
+  formatUSPhoneInput,
   signInDemoVolunteer,
   signInVolunteer,
   signUpVolunteer,
+  updateCurrentUserPhone,
 } from '../services/auth';
 
 export default function VolunteerAuthPanel({
@@ -45,6 +47,9 @@ export default function VolunteerAuthPanel({
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [pendingSession, setPendingSession] = useState(null);
+  const [missingPhone, setMissingPhone] = useState('');
+  const [missingPhoneError, setMissingPhoneError] = useState('');
 
   const isLight = theme === 'light';
 
@@ -92,11 +97,27 @@ export default function VolunteerAuthPanel({
         password: loginPassword,
       });
       setLoginPassword('');
-      onAuthenticated?.(nextSession);
+      if (!nextSession.phone) {
+        setPendingSession(nextSession);
+      } else {
+        onAuthenticated?.(nextSession);
+      }
     } catch (err) {
       setFormError(err?.message || 'Gmail or password is incorrect.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleSaveMissingPhone(event) {
+    event.preventDefault();
+    setMissingPhoneError('');
+    try {
+      const updated = await updateCurrentUserPhone(missingPhone);
+      setPendingSession(null);
+      onAuthenticated?.(updated);
+    } catch (err) {
+      setMissingPhoneError(err?.message || 'Enter a valid US phone number');
     }
   }
 
@@ -253,7 +274,46 @@ export default function VolunteerAuthPanel({
         <span>Demo only: don&apos;t use your real Gmail password.</span>
       </div>
 
-      {mode === 'login' ? (
+      {pendingSession ? (
+        <form onSubmit={handleSaveMissingPhone} noValidate className="mt-5 space-y-4">
+          <h2 className="font-display text-xl font-extrabold text-ink">
+            Add your phone number
+          </h2>
+          <p className="text-base text-ink-muted">
+            Used only so volunteers can reach you in an emergency.
+          </p>
+          <div>
+            <label htmlFor="vol-missing-phone" className="block text-base font-bold text-ink">
+              Phone number <span className={isLight ? 'text-red-700' : 'text-red-400'}>*</span>
+            </label>
+            <input
+              id="vol-missing-phone"
+              type="tel"
+              required
+              value={missingPhone}
+              onChange={(e) => {
+                setMissingPhone(formatUSPhoneInput(e.target.value));
+                if (missingPhoneError) setMissingPhoneError('');
+              }}
+              placeholder="(555) 123-4567"
+              className={`mt-1.5 min-h-[48px] w-full rounded-xl border-2 bg-canvas px-4 py-2.5 text-base text-ink ${
+                missingPhoneError ? 'border-red-600' : 'border-edge focus:border-amber-500'
+              }`}
+            />
+            {missingPhoneError && (
+              <p role="alert" className={`mt-1 text-sm font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}>
+                {missingPhoneError}
+              </p>
+            )}
+          </div>
+          <button
+            type="submit"
+            className="wc-btn flex min-h-[52px] w-full items-center justify-center rounded-xl bg-amber-400 px-6 py-3 text-lg font-extrabold text-slate-950 hover:bg-amber-300"
+          >
+            Save phone number &amp; continue
+          </button>
+        </form>
+      ) : mode === 'login' ? (
         <>
           {/* One-tap demo volunteer button */}
           <div className="mt-5">
@@ -467,18 +527,19 @@ export default function VolunteerAuthPanel({
 
           <div>
             <label htmlFor="signup-phone" className="block text-lg font-bold text-ink">
-              Phone number
+              Phone number <span className={isLight ? 'text-red-700' : 'text-red-400'}>*</span>
             </label>
             <input
               id="signup-phone"
               type="tel"
+              required
               autoComplete="tel"
               value={signupPhone}
               onChange={(e) => {
-                setSignupPhone(e.target.value);
+                setSignupPhone(formatUSPhoneInput(e.target.value));
                 if (fieldErrors.phone) setFieldErrors((prev) => ({ ...prev, phone: '' }));
               }}
-              placeholder="(212) 555-0123"
+              placeholder="(555) 123-4567"
               aria-invalid={Boolean(fieldErrors.phone)}
               aria-describedby={
                 fieldErrors.phone ? 'signup-phone-note signup-phone-error' : 'signup-phone-note'
@@ -488,7 +549,7 @@ export default function VolunteerAuthPanel({
               }`}
             />
             <p id="signup-phone-note" className="mt-1.5 text-sm font-medium text-ink-muted">
-              Demo only: don&apos;t enter your real number.
+              Used only so volunteers can reach you in an emergency.
             </p>
             {fieldErrors.phone && (
               <p

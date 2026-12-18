@@ -13,11 +13,22 @@
     <script>
       try {
         var t = localStorage.getItem('warmcheck_theme_v1');
-        document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
-        if (localStorage.getItem('warmcheck_larger_text_v1') === 'true') {
+        document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+        var fontMode = localStorage.getItem('warmcheck_font_size_mode_v1');
+        if (fontMode === 'xlarge') {
+          document.documentElement.classList.add('xl-text');
+        } else if (
+          fontMode === 'large' ||
+          localStorage.getItem('warmcheck_larger_text_v1') === 'true'
+        ) {
           document.documentElement.classList.add('larger-text');
         }
-      } catch (e) {}
+        if (localStorage.getItem('warmcheck_high_contrast_v1') === 'true') {
+          document.documentElement.setAttribute('data-contrast', 'high');
+        }
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
     </script>
   </head>
   <body class="bg-canvas text-ink antialiased">

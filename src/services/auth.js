@@ -14,6 +14,68 @@ export function getSelectedRole() {
   }
 }
 
+export function emitAuthChange() {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('warmcheck-auth-changed'));
+    }
+  } catch {
+    // Ignore in non-DOM test environments
+  }
+}
+
+export function subscribeAuthChange(callback) {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+  const handler = () => callback(getAuthSession());
+  window.addEventListener('warmcheck-auth-changed', handler);
+  window.addEventListener('storage', handler);
+  return () => {
+    window.removeEventListener('warmcheck-auth-changed', handler);
+    window.removeEventListener('storage', handler);
+  };
+}
+
+export function getAuthSession() {
+  try {
+    const role = getSelectedRole();
+    if (role === 'volunteer') {
+      const raw = window.localStorage.getItem(VOLUNTEER_SESSION_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed?.signedIn) {
+        return {
+          signedIn: true,
+          role: 'volunteer',
+          name: resolveDisplayName(parsed.name, parsed.email),
+          email: String(parsed.email || ''),
+          phone: String(parsed.phone || ''),
+          isDemo: Boolean(parsed.isDemo),
+        };
+      }
+    }
+
+    if (role === 'resident') {
+      const raw = window.localStorage.getItem(RESIDENT_SESSION_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed?.signedIn) {
+        return {
+          signedIn: true,
+          role: 'resident',
+          name: resolveDisplayName(parsed.name, parsed.email),
+          email: String(parsed.email || ''),
+          phone: String(parsed.phone || ''),
+          isDemo: false,
+        };
+      }
+    }
+
+    return { signedIn: false, role: null, name: '', email: '', phone: '', isDemo: false };
+  } catch {
+    return { signedIn: false, role: null, name: '', email: '', phone: '', isDemo: false };
+  }
+}
+
 export function setSelectedRole(role) {
   try {
     if (role === 'resident' || role === 'volunteer') {
@@ -41,6 +103,24 @@ function cleanDisplayName(name) {
   return String(name || '')
     .trim()
     .replace(/\s+/g, ' ');
+}
+
+function isPlaceholderDisplayName(name) {
+  const cleaned = cleanDisplayName(name);
+  return !cleaned || /^(resident|volunteer|demo volunteer)$/i.test(cleaned);
+}
+
+export function resolveDisplayName(name, email = '') {
+  const cleaned = cleanDisplayName(name);
+  if (!isPlaceholderDisplayName(cleaned)) {
+    return cleaned;
+  }
+  const emailStr = String(email || '').trim();
+  if (emailStr.includes('@')) {
+    const localPart = cleanDisplayName(emailStr.split('@')[0]);
+    if (localPart) return localPart;
+  }
+  return 'Guest';
 }
 
 function bytesToHex(bytes) {
@@ -108,6 +188,17 @@ async function createSaltedHash(password) {
 
 export const INVALID_US_PHONE_MESSAGE = 'Enter a valid US phone number';
 export const INVALID_LOGIN_MESSAGE = 'Gmail or password is incorrect.';
+
+export function formatUSPhoneInput(raw) {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) {
+    digits = digits.slice(1);
+  }
+  digits = digits.slice(0, 10);
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 6) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
+  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+}
 
 /**
  * Extract 10 US phone digits ignoring +1 (or leading 1), spaces, dashes, and brackets.
@@ -179,7 +270,7 @@ function writeSession(session) {
         VOLUNTEER_SESSION_KEY,
         JSON.stringify({
           signedIn: true,
-          name: session.name || 'Volunteer',
+          name: cleanDisplayName(session.name || ''),
           age: session.age ?? null,
           email: session.email || '',
           phone: session.phone || '',
@@ -202,7 +293,7 @@ export async function getVolunteerSession() {
     if (parsed?.signedIn) {
       return {
         signedIn: true,
-        name: String(parsed.name || 'Volunteer'),
+        name: resolveDisplayName(parsed.name, parsed.email),
         age: typeof parsed.age === 'number' ? parsed.age : null,
         email: String(parsed.email || ''),
         phone: String(parsed.phone || ''),
@@ -354,7 +445,11 @@ export async function signUpVolunteer({
     isDemo: false,
   };
   writeSession(session);
+  try {
+    window.localStorage.removeItem(RESIDENT_SESSION_KEY);
+  } catch {}
   setSelectedRole('volunteer');
+  emitAuthChange();
   return session;
 }
 
@@ -393,27 +488,66 @@ export async function signInVolunteer({ email, identifier, password }) {
     isDemo: false,
   };
   writeSession(session);
+  try {
+    window.localStorage.removeItem(RESIDENT_SESSION_KEY);
+  } catch {}
   setSelectedRole('volunteer');
+  emitAuthChange();
   return session;
 }
 
 export async function signInDemoVolunteer() {
   const session = {
     signedIn: true,
-    name: 'Demo Volunteer',
+    name: 'Guest',
     age: null,
     email: '',
     phone: '',
     isDemo: true,
   };
   writeSession(session);
+  try {
+    window.localStorage.removeItem(RESIDENT_SESSION_KEY);
+  } catch {}
   setSelectedRole('volunteer');
+  emitAuthChange();
   return session;
 }
 
 export async function signOutVolunteer() {
   writeSession(null);
+  clearSelectedRole();
+  emitAuthChange();
   return { signedIn: false, name: '', age: null, email: '', phone: '', isDemo: false };
+}
+
+export async function activateResidentSession({
+  name = '',
+  email = '',
+  phone = '',
+} = {}) {
+  let prevSession = null;
+  try {
+    const rawPrev = window.localStorage.getItem(RESIDENT_SESSION_KEY);
+    prevSession = rawPrev ? JSON.parse(rawPrev) : null;
+  } catch {
+    prevSession = null;
+  }
+  const cleanEmail = String(email || prevSession?.email || '').trim().toLowerCase();
+  const session = {
+    signedIn: true,
+    role: 'resident',
+    name: resolveDisplayName(name, cleanEmail),
+    email: cleanEmail,
+    phone: String(phone || prevSession?.phone || '').trim(),
+  };
+  writeSession(null);
+  try {
+    window.localStorage.setItem(RESIDENT_SESSION_KEY, JSON.stringify(session));
+  } catch {}
+  setSelectedRole('resident');
+  emitAuthChange();
+  return session;
 }
 
 export async function signInResident({ email, password }) {
@@ -439,6 +573,27 @@ export async function signInResident({ email, password }) {
     (acc) => String(acc.email || '').trim().toLowerCase() === cleanEmail
   );
 
+  let resolvedPhone = existing?.phone || '';
+  let resolvedName = existing?.name || '';
+  if (isPlaceholderDisplayName(resolvedName)) {
+    try {
+      const curId = JSON.parse(
+        window.localStorage.getItem('warmcheck_current_resident_id_v1') || 'null'
+      );
+      const rawRes = window.localStorage.getItem('warmcheck_residents_v1');
+      const resList = rawRes ? JSON.parse(rawRes) : [];
+      if (curId && Array.isArray(resList)) {
+        const curRec = resList.find((r) => r.id === curId);
+        if (curRec && !isPlaceholderDisplayName(curRec.name)) {
+          resolvedName = cleanDisplayName(curRec.name);
+        }
+      }
+    } catch {
+      // Ignore storage read error
+    }
+  }
+  resolvedName = resolveDisplayName(resolvedName, cleanEmail);
+
   if (existing && existing.passwordSalt && existing.passwordHash) {
     const candidateHash = await derivePasswordHash(
       rawPassword,
@@ -453,7 +608,9 @@ export async function signInResident({ email, password }) {
       ...residentAccounts,
       {
         id: `res-acc-${Date.now()}`,
+        name: resolvedName,
         email: cleanEmail,
+        phone: resolvedPhone,
         passwordSalt: saltHex,
         passwordHash: hashHex,
         createdAt: new Date().toISOString(),
@@ -466,14 +623,73 @@ export async function signInResident({ email, password }) {
     }
   }
 
-  const session = { signedIn: true, email: cleanEmail };
-  try {
-    window.localStorage.setItem(RESIDENT_SESSION_KEY, JSON.stringify(session));
-  } catch {
-    // Ignore quota error
+  return activateResidentSession({
+    name: resolvedName,
+    email: cleanEmail,
+    phone: resolvedPhone,
+  });
+}
+
+export async function updateCurrentUserPhone(rawPhone) {
+  const parsed = formatAndValidateUSPhone(rawPhone);
+  const current = getAuthSession();
+  if (!current.signedIn) {
+    throw new Error('Not signed in.');
   }
-  setSelectedRole('resident');
-  return session;
+
+  if (current.role === 'volunteer') {
+    const accounts = readAccounts();
+    const updatedAccounts = accounts.map((acc) => {
+      if (
+        acc.email &&
+        current.email &&
+        String(acc.email).toLowerCase() === current.email.toLowerCase()
+      ) {
+        return { ...acc, phone: parsed.formatted, phoneDigits: parsed.digits };
+      }
+      return acc;
+    });
+    writeAccounts(updatedAccounts);
+    const raw = window.localStorage.getItem(VOLUNTEER_SESSION_KEY);
+    const parsedSession = raw ? JSON.parse(raw) : {};
+    writeSession({ ...parsedSession, signedIn: true, phone: parsed.formatted });
+    emitAuthChange();
+    return { ...current, phone: parsed.formatted };
+  }
+
+  // Resident role: update stored resident account + resident session + active resident record
+  try {
+    const rawAccs = window.localStorage.getItem(RESIDENT_ACCOUNTS_KEY);
+    const accs = rawAccs ? JSON.parse(rawAccs) : [];
+    if (Array.isArray(accs) && current.email) {
+      const nextAccs = accs.map((a) =>
+        String(a.email || '').toLowerCase() === current.email.toLowerCase()
+          ? { ...a, phone: parsed.formatted, phoneDigits: parsed.digits }
+          : a
+      );
+      window.localStorage.setItem(RESIDENT_ACCOUNTS_KEY, JSON.stringify(nextAccs));
+    }
+  } catch {}
+
+  try {
+    const curId = JSON.parse(
+      window.localStorage.getItem('warmcheck_current_resident_id_v1') || 'null'
+    );
+    const rawRes = window.localStorage.getItem('warmcheck_residents_v1');
+    const resList = rawRes ? JSON.parse(rawRes) : [];
+    if (curId && Array.isArray(resList)) {
+      const nextList = resList.map((r) =>
+        r.id === curId ? { ...r, phone: parsed.formatted } : r
+      );
+      window.localStorage.setItem('warmcheck_residents_v1', JSON.stringify(nextList));
+    }
+  } catch {}
+
+  return activateResidentSession({
+    name: current.name,
+    email: current.email,
+    phone: parsed.formatted,
+  });
 }
 
 export async function signOutResident() {
@@ -483,5 +699,16 @@ export async function signOutResident() {
     // Ignore
   }
   clearSelectedRole();
+  emitAuthChange();
   return { signedIn: false, email: '' };
+}
+
+export async function logoutAll() {
+  writeSession(null);
+  try {
+    window.localStorage.removeItem(RESIDENT_SESSION_KEY);
+  } catch {}
+  clearSelectedRole();
+  emitAuthChange();
+  return { signedIn: false, role: null, name: '', email: '', phone: '', isDemo: false };
 }

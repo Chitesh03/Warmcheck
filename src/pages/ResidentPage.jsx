@@ -29,14 +29,23 @@ import {
 import HelpLocationPickerMap from '../components/HelpLocationPickerMap';
 import {
   getCurrentResident,
+  getStatusDisplay,
   registerResident,
   saveEmergencyDebrief,
   submitCheckIn,
   submitOutageReport,
 } from '../services/data';
-import { formatAndValidateUSPhone } from '../services/auth';
+import {
+  activateResidentSession,
+  formatAndValidateUSPhone,
+  formatUSPhoneInput,
+} from '../services/auth';
 import { verifyUSLocation } from '../services/weather';
-import { formatLocationDateTime } from '../utils/formatTime';
+import {
+  formatLocationDateTime,
+  getCheckInTimeStatus,
+  resolveUSCityTimezone,
+} from '../utils/formatTime';
 
 const OUTAGE_ISSUES = [
   { id: 'No heat / furnace failure', label: 'No heat / furnace failure', icon: Flame },
@@ -81,6 +90,7 @@ function getStatusStyles(statusKey, isLight) {
         icon: Clock,
       };
     case 'missed':
+    case 'overdue':
       return {
         card: isLight ? 'border-red-700 bg-red-50' : 'border-red-500/70 bg-red-950/45',
         pill: 'bg-red-600 text-white',
@@ -140,6 +150,7 @@ export default function ResidentPage({ location, theme }) {
   const [isEditing, setIsEditing] = useState(false);
 
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [neighbourhood, setNeighbourhood] = useState('');
   const [livesAlone, setLivesAlone] = useState(false);
   const [hasHeating, setHasHeating] = useState(true);
@@ -159,6 +170,7 @@ export default function ResidentPage({ location, theme }) {
   const [outageSubmitting, setOutageSubmitting] = useState(false);
   const [outageMessage, setOutageMessage] = useState('');
   const [debriefNote, setDebriefNote] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Help request dialog state (Step 1: choices, Step 2: exact emergency location)
   const [helpDialogOpen, setHelpDialogOpen] = useState(false);
@@ -181,6 +193,7 @@ export default function ResidentPage({ location, theme }) {
         if (current) {
           setResident(current);
           setName(current.name);
+          setPhone(current.phone || '');
           setNeighbourhood(current.area);
           setLivesAlone(Boolean(current.livesAlone));
           setHasHeating(Boolean(current.hasHeating));
@@ -200,6 +213,14 @@ export default function ResidentPage({ location, theme }) {
     };
   }, []);
 
+  // Live 1-minute re-evaluation so overdue status & timer update without page refresh
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
   useEffect(() => {
     if (!helpDialogOpen) return undefined;
     const onKeyDown = (event) => {
@@ -214,6 +235,7 @@ export default function ResidentPage({ location, theme }) {
   function openEditForm() {
     if (!resident) return;
     setName(resident.name);
+    setPhone(resident.phone || '');
     setNeighbourhood(resident.area);
     setLivesAlone(Boolean(resident.livesAlone));
     setHasHeating(Boolean(resident.hasHeating));
@@ -339,6 +361,18 @@ export default function ResidentPage({ location, theme }) {
     if (!name.trim()) {
       nextErrors.name = 'Please enter your name.';
     }
+
+    let formattedResidentPhone = '';
+    if (!phone.trim()) {
+      nextErrors.phone = 'Phone number is required';
+    } else {
+      try {
+        formattedResidentPhone = formatAndValidateUSPhone(phone).formatted;
+      } catch (err) {
+        nextErrors.phone = err.message;
+      }
+    }
+
     if (!neighbourhood.trim()) {
       nextErrors.neighbourhood = 'Please enter your neighbourhood.';
     }
@@ -375,6 +409,7 @@ export default function ResidentPage({ location, theme }) {
       const saved = await registerResident({
         name: name.trim(),
         area: neighbourhood.trim(),
+        phone: formattedResidentPhone,
         livesAlone,
         hasHeating,
         usesMedicalEquipment,
@@ -384,6 +419,7 @@ export default function ResidentPage({ location, theme }) {
           phone: formattedEmergencyPhone,
         },
       });
+      await activateResidentSession({ name: name.trim(), phone: formattedResidentPhone });
       setResident(saved);
       setIsEditing(false);
     } catch (err) {
@@ -497,11 +533,39 @@ export default function ResidentPage({ location, theme }) {
               )}
             </div>
 
-            <div>
-              <label
-                htmlFor="resident-neighbourhood"
-                className="block text-base font-bold text-ink"
-              >
+              <div>
+                <label htmlFor="resident-phone-edit" className="block text-base font-bold text-ink">
+                  Phone number <span className={isLight ? 'text-red-700' : 'text-red-400'}>*</span>
+                </label>
+                <input
+                  id="resident-phone-edit"
+                  type="tel"
+                  required
+                  value={phone}
+                  onChange={(e) => {
+                    setPhone(formatUSPhoneInput(e.target.value));
+                    if (errors.phone) setErrors((prev) => ({ ...prev, phone: '' }));
+                  }}
+                  placeholder="(555) 123-4567"
+                  className={`mt-2 min-h-[48px] w-full rounded-xl border-2 bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted ${
+                    errors.phone ? 'border-red-600' : 'border-edge focus:border-amber-500'
+                  }`}
+                />
+                <p className="mt-1 text-sm font-medium text-ink-muted">
+                  Used only so volunteers can reach you in an emergency.
+                </p>
+                {errors.phone && (
+                  <p role="alert" className={`mt-1.5 text-base font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}>
+                    {errors.phone}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="resident-neighbourhood"
+                  className="block text-base font-bold text-ink"
+                >
                 Neighbourhood
               </label>
               <input
@@ -741,15 +805,13 @@ export default function ResidentPage({ location, theme }) {
     );
   }
 
-  const statusMeta = resident.statusDisplay || { key: resident.status, label: 'Safe' };
+  const cityTimezone = resolveUSCityTimezone(location);
+  const timeStatus = getCheckInTimeStatus(resident.nextCheckInAt, cityTimezone, nowMs);
+  const statusMeta = getStatusDisplay(resident, nowMs);
   const style = getStatusStyles(statusMeta.key, isLight);
   const StatusIcon = style.icon;
   const lastCheckInText =
-    formatLocationDateTime(resident.lastCheckInAt, location?.timezone) || 'Not checked in yet';
-  const nextCheckInText =
-    resident.status === 'needs_help'
-      ? 'Follow-up needed now'
-      : formatLocationDateTime(resident.nextCheckInAt, location?.timezone) || 'Due now';
+    formatLocationDateTime(resident.lastCheckInAt, cityTimezone) || 'Not checked in yet';
   const medicalSelectedInDialog = selectedHelpChoices.includes('Medical problem');
   const otherSelectedInDialog = selectedHelpChoices.includes('Something else');
 
@@ -769,14 +831,28 @@ export default function ResidentPage({ location, theme }) {
               <Home className="h-4 w-4 shrink-0 text-accent-text" aria-hidden="true" />
               <span>Neighbourhood: {resident.area}</span>
             </p>
+            {resident.phone && (
+              <p className="text-sm font-bold text-ink-muted">
+                Emergency phone: {resident.phone}
+              </p>
+            )}
           </div>
 
-          <span
-            className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-1.5 text-base font-extrabold ${style.pill}`}
-          >
-            <StatusIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span>Status: {statusMeta.label}</span>
-          </span>
+          <div className="flex flex-col items-end gap-2">
+            <span
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-1.5 text-base font-extrabold ${style.pill}`}
+            >
+              <StatusIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span>Status: {statusMeta.label}</span>
+            </span>
+            <a
+              href="#checkin"
+              className="wc-btn inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-base font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
+            >
+              <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span>Check in</span>
+            </a>
+          </div>
         </div>
 
         {/* Saved Help Request Box (never claims anyone has been notified) */}
@@ -842,14 +918,13 @@ export default function ResidentPage({ location, theme }) {
 
             {resident.helpRequest?.requestedAt && (
               <p className="text-sm font-bold opacity-85">
-                Saved at:{' '}
-                {formatLocationDateTime(resident.helpRequest.requestedAt, location?.timezone)}
+                Saved at: {formatLocationDateTime(resident.helpRequest.requestedAt, cityTimezone)}
               </p>
             )}
           </div>
         )}
 
-        {/* Last & Next Check-In Times */}
+        {/* Last & Next Check-In Times (always local timezone, never shows past dates as Next check-in) */}
         <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="rounded-xl border border-edge-subtle bg-surface p-4">
             <p className="text-sm font-bold uppercase tracking-wide text-ink-muted">
@@ -862,7 +937,31 @@ export default function ResidentPage({ location, theme }) {
             <p className="text-sm font-bold uppercase tracking-wide text-ink-muted">
               Next check-in
             </p>
-            <p className="mt-1 text-lg font-bold text-accent-text">{nextCheckInText}</p>
+            {resident.status === 'needs_help' ? (
+              <p className={`mt-1 text-lg font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}>
+                Follow-up needed now
+              </p>
+            ) : timeStatus.isOverdue ? (
+              <div className="mt-1 space-y-2.5">
+                <p
+                  role="alert"
+                  className={`text-lg font-extrabold ${isLight ? 'text-red-700' : 'text-red-300'}`}
+                >
+                  {timeStatus.overdueText}
+                </p>
+                <button
+                  type="button"
+                  disabled={checkingIn}
+                  onClick={handleOkCheckIn}
+                  className="wc-btn inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-base font-extrabold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span>Check in now</span>
+                </button>
+              </div>
+            ) : (
+              <p className="mt-1 text-lg font-bold text-accent-text">{timeStatus.nextText}</p>
+            )}
           </div>
         </div>
 
@@ -898,8 +997,9 @@ export default function ResidentPage({ location, theme }) {
 
       {/* Large Check-In Buttons */}
       <section
+        id="checkin"
         aria-labelledby="checkin-actions-heading"
-        className="wc-card-enter wc-delay-1 wc-surface-card rounded-2xl border-2 border-edge bg-surface p-5 sm:p-7"
+        className="wc-card-enter wc-delay-1 wc-surface-card scroll-mt-24 rounded-2xl border-2 border-edge bg-surface p-5 sm:p-7"
       >
         <h2 id="checkin-actions-heading" className="font-display text-xl font-bold text-ink">
           How are you doing right now?
@@ -1062,7 +1162,7 @@ export default function ResidentPage({ location, theme }) {
               </p>
               <span className="text-xs font-bold text-ink-muted">
                 Updated{' '}
-                {formatLocationDateTime(resident.outageReport.updatedAt, location?.timezone)}
+                {formatLocationDateTime(resident.outageReport.updatedAt, cityTimezone)}
               </span>
             </div>
             {resident.outageReport.details && (

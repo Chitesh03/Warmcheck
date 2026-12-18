@@ -19,7 +19,8 @@ import WeatherRadarMap from '../components/WeatherRadarMap';
 import NearbyAlertsCard from '../components/NearbyAlertsCard';
 import { dismissColdBanner, isColdBannerDismissed } from '../services/data';
 import { fetchLocationWeather, formatUSCityDisplay } from '../services/weather';
-import { formatLocationClock } from '../utils/formatTime';
+import { formatLocationClock, resolveUSCityTimezone } from '../utils/formatTime';
+import { resolveDisplayName } from '../services/auth';
 import { t } from '../utils/i18n';
 
 function getWarningStyles(level, isLight) {
@@ -52,7 +53,18 @@ function getWarningStyles(level, isLight) {
   }
 }
 
-export default function HomePage({ location, theme, lang = 'en' }) {
+const DEFAULT_PUBLIC_LOCATION = {
+  lat: 41.8781,
+  lng: -87.6298,
+  shortName: 'Chicago',
+  state: 'Illinois',
+  displayName: 'Chicago, Illinois',
+  timezone: 'America/Chicago',
+  countryCode: 'US',
+};
+
+export default function HomePage({ location, onChangeLocation, session, theme, lang = 'en' }) {
+  const effectiveLocation = location || DEFAULT_PUBLIC_LOCATION;
   const [now, setNow] = useState(() => new Date());
   const [weather, setWeather] = useState(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
@@ -62,10 +74,13 @@ export default function HomePage({ location, theme, lang = 'en' }) {
   const isLight = theme === 'light';
   const orangeCardBorder = isLight ? 'border-amber-600' : 'border-amber-400/80';
   const locationLabel = formatUSCityDisplay(
-    location?.shortName || location?.displayName || 'Your location',
-    location?.state
+    effectiveLocation?.shortName || effectiveLocation?.displayName || 'Your location',
+    effectiveLocation?.state
   ).displayName;
-  const activeTimeZone = location?.timezone || weather?.timezone || '';
+  const activeTimeZone = resolveUSCityTimezone({
+    ...effectiveLocation,
+    timezone: effectiveLocation?.timezone || weather?.timezone || '',
+  });
 
   useEffect(() => {
     const timerId = window.setInterval(() => {
@@ -78,11 +93,11 @@ export default function HomePage({ location, theme, lang = 'en' }) {
   }, []);
 
   const loadWeather = useCallback(async () => {
-    if (!location) return;
+    if (!effectiveLocation) return;
     setWeatherLoading(true);
     setWeatherError('');
     try {
-      const data = await fetchLocationWeather(location);
+      const data = await fetchLocationWeather(effectiveLocation);
       setWeather(data);
     } catch {
       setWeatherError(`Weather for ${locationLabel} could not load right now.`);
@@ -90,7 +105,7 @@ export default function HomePage({ location, theme, lang = 'en' }) {
     } finally {
       setWeatherLoading(false);
     }
-  }, [location, locationLabel]);
+  }, [effectiveLocation, locationLabel]);
 
   useEffect(() => {
     loadWeather();
@@ -162,59 +177,115 @@ export default function HomePage({ location, theme, lang = 'en' }) {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-stretch xl:gap-5">
         {/* Left column on laptop: Hero + 911 on top, Local Time + Weather side by side below */}
         <div className="flex flex-col gap-4 xl:col-span-7 xl:gap-3">
-          {/* 1. Heading, 3 large buttons, and full-row 911 button */}
+          {/* 1. Hero: Personalized Greeting after Login, or Public Landing when Logged Out */}
           <section
             aria-labelledby="home-hero-heading"
             className={`wc-card-enter wc-surface-card rounded-2xl border-2 bg-surface p-4 shadow-porch sm:p-6 xl:p-4 ${orangeCardBorder}`}
           >
-            <h1
-              id="home-hero-heading"
-              className="font-display text-[2rem] font-extrabold leading-tight tracking-tight text-ink xl:text-[2.25rem]"
-            >
-              {t(lang, 'heroHeading')}
-            </h1>
+            {session?.signedIn ? (
+              <>
+                <h1
+                  id="home-hero-heading"
+                  className="font-display text-[1.85rem] font-extrabold leading-tight tracking-tight text-ink xl:text-[2.1rem]"
+                >
+                  Hello {resolveDisplayName(session.name, session.email)}! How are you today?
+                </h1>
+                <p className="mt-1.5 text-base font-medium text-ink-muted">
+                  Here is today&apos;s weather outlook and community activity for {locationLabel}.
+                </p>
 
-            {/* Three primary action buttons */}
-            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
-              <Link
-                to="/resident"
-                className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl bg-amber-400 px-4 py-3 text-center text-[1.25rem] font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
-              >
-                <UserCheck className="h-6 w-6 shrink-0" aria-hidden="true" />
-                <span>{t(lang, 'checkInCta')}</span>
-              </Link>
+                <div className="mt-3 space-y-2.5">
+                  <Link
+                    to={session.role === 'volunteer' ? '/volunteer' : '/resident'}
+                    className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl bg-amber-400 px-5 py-3 text-center text-[1.25rem] font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
+                  >
+                    {session.role === 'volunteer' ? (
+                      <ShieldAlert className="h-6 w-6 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <UserCheck className="h-6 w-6 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>Go to my dashboard</span>
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <>
+                <h1
+                  id="home-hero-heading"
+                  className="font-display text-[1.85rem] font-extrabold leading-tight tracking-tight text-ink xl:text-[2.1rem]"
+                >
+                  WarmCheck: Community Cold-Snap Network
+                </h1>
+                <p className="mt-1.5 text-base font-medium text-ink-muted">
+                  Older adults check in during freezing weather so local volunteers can follow up
+                  and share warm shelter resources across the USA.
+                </p>
 
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Link
+                    to="/resident/start"
+                    className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl bg-amber-400 px-4 py-3 text-center text-[1.2rem] font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
+                  >
+                    <UserCheck className="h-6 w-6 shrink-0" aria-hidden="true" />
+                    <span>I&apos;m a resident</span>
+                  </Link>
+
+                  <Link
+                    to="/volunteer/start"
+                    className={`wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 bg-surface px-4 py-3 text-center text-[1.2rem] font-extrabold text-ink hover:bg-surface-hover ${
+                      isLight ? 'border-amber-600' : 'border-amber-400/80'
+                    }`}
+                  >
+                    <ShieldAlert className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
+                    <span>I&apos;m a volunteer</span>
+                  </Link>
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge-subtle bg-canvas px-3.5 py-2.5 text-sm font-bold text-ink">
+                  <span>Need daily cold-weather check-ins?</span>
+                  <Link
+                    to="/resident/start?mode=signup"
+                    className="text-accent-text underline underline-offset-2"
+                  >
+                    Sign up as resident →
+                  </Link>
+                </div>
+              </>
+            )}
+
+            {/* Shelters link & Emergency 911 button */}
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <Link
                 to="/shelters"
-                className={`wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 bg-surface px-4 py-3 text-center text-[1.25rem] font-extrabold text-ink hover:bg-surface-hover ${
+                className={`wc-btn flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl border-2 bg-surface px-4 py-2.5 text-center text-base font-extrabold text-ink hover:bg-surface-hover ${
                   isLight ? 'border-sky-600' : 'border-sky-400/80'
                 }`}
               >
-                <Building2 className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
-                <span className="leading-snug">{t(lang, 'findShelterCta')}</span>
+                <Building2 className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
+                <span>{t(lang, 'findShelterCta')}</span>
               </Link>
 
-              <Link
-                to="/volunteer"
-                className={`wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 bg-surface px-4 py-3 text-center text-[1.25rem] font-extrabold text-ink hover:bg-surface-hover ${
-                  isLight ? 'border-amber-600' : 'border-amber-400/80'
-                }`}
-              >
-                <ShieldAlert className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
-                <span>{t(lang, 'helpNeighborCta')}</span>
-              </Link>
-            </div>
-
-            {/* Full-row Emergency 911 button */}
-            <div className="mt-3">
               <a
                 href="tel:911"
-                className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-3 rounded-2xl border-2 border-red-300/70 bg-red-600 px-5 py-3 text-center text-[1.25rem] font-extrabold text-white hover:bg-red-500"
+                className="wc-btn flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-red-300/70 bg-red-600 px-4 py-2.5 text-center text-base font-extrabold text-white hover:bg-red-500"
               >
-                <PhoneCall className="h-6 w-6 shrink-0" aria-hidden="true" />
+                <PhoneCall className="h-5 w-5 shrink-0" aria-hidden="true" />
                 <span>{t(lang, 'emergency911')}</span>
               </a>
             </div>
+
+            {!location && onChangeLocation && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-ink-muted">
+                <span>Showing sample weather for {locationLabel}.</span>
+                <button
+                  type="button"
+                  onClick={onChangeLocation}
+                  className="text-accent-text underline underline-offset-2"
+                >
+                  Choose your US city
+                </button>
+              </div>
+            )}
           </section>
 
           {/* 2. Local Time & Weather: single column on phone/tablet, side-by-side on 1280px+ */}
@@ -410,13 +481,13 @@ export default function HomePage({ location, theme, lang = 'en' }) {
 
         {/* Right column on laptop (1280px+): Rain and snow radar filling full height */}
         <div className="flex xl:col-span-5">
-          <WeatherRadarMap location={location} theme={theme} />
+          <WeatherRadarMap location={effectiveLocation} theme={theme} />
         </div>
       </div>
 
       {/* Unified Nearby Alerts (Weather, Wildfires within 100 miles, and News) */}
       <NearbyAlertsCard
-        location={location}
+        location={effectiveLocation}
         theme={theme}
         orangeCardBorder={orangeCardBorder}
       />

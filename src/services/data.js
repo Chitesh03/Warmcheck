@@ -1,3 +1,5 @@
+import { resolveUSCityTimezone } from '../utils/formatTime.js';
+
 const STORAGE_KEYS = {
   LOCATION: 'warmcheck_location_v1',
   RESIDENTS: 'warmcheck_residents_v1',
@@ -16,8 +18,24 @@ const STORAGE_KEYS = {
 const ALERT_DISMISS_DURATION_MS = 4 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-const CHECKIN_INTERVAL_HOURS = 12;
+const CHECKIN_INTERVAL_HOURS = 24;
 const HOUR_MS = 60 * 60 * 1000;
+
+function readSessionRole() {
+  try {
+    const role = window.localStorage.getItem('warmcheck_selected_role_v1');
+    return role === 'resident' || role === 'volunteer' ? role : null;
+  } catch {
+    return null;
+  }
+}
+
+function assertRoleDataAccess(allowedRole, actionLabel) {
+  const activeRole = readSessionRole();
+  if (activeRole && activeRole !== allowedRole) {
+    throw new Error(`Access denied: ${actionLabel} is restricted to ${allowedRole}s.`);
+  }
+}
 
 function hoursFromNow(hours) {
   return new Date(Date.now() + hours * HOUR_MS).toISOString();
@@ -61,7 +79,7 @@ function randomResidentCoords(centerLat, centerLng) {
   };
 }
 
-function createDemoResidents(centerLat, centerLng) {
+function createDemoResidents(centerLat, centerLng, cityLabel = 'Local Area', timezone = 'America/Chicago') {
   const templates = [
     {
       id: 'res-demo-1',
@@ -232,6 +250,7 @@ function createDemoResidents(centerLat, centerLng) {
       usesMedicalEquipment: true,
       status: 'safe',
       volunteerStatus: 'resolved',
+      resolvedBy: 'Jordan Taylor',
       resolvedAt: hoursFromNow(-2),
       lastCheckInAt: hoursFromNow(-2),
       nextCheckInAt: hoursFromNow(10),
@@ -265,7 +284,7 @@ function createDemoResidents(centerLat, centerLng) {
     },
   ];
 
-  return templates.map((item) => {
+  return templates.map((item, idx) => {
     const coords = coordsForArea(centerLat, centerLng, item.area);
     const helpRequest = item.helpRequest
       ? {
@@ -277,6 +296,9 @@ function createDemoResidents(centerLat, centerLng) {
 
     return {
       ...item,
+      phone: `(312) 555-01${String(idx + 1).padStart(2, '0')}`,
+      city: cityLabel,
+      timezone,
       lat: coords.lat,
       lng: coords.lng,
       helpRequest,
@@ -455,7 +477,9 @@ function getActiveAnchor() {
 function seedDemoForLocation(location) {
   const key = anchorKey(location.lat, location.lng);
   const label = location.shortName || location.displayName || 'Your location';
-  const freshResidents = createDemoResidents(location.lat, location.lng);
+  const fullCityLabel = location.displayName || label;
+  const tz = resolveUSCityTimezone(location);
+  const freshResidents = createDemoResidents(location.lat, location.lng, fullCityLabel, tz);
   const freshShelters = createDemoShelters(location.lat, location.lng, label);
 
   const existingResidents = readStorage(STORAGE_KEYS.RESIDENTS);
@@ -464,7 +488,13 @@ function seedDemoForLocation(location) {
         .filter((r) => !r.isDemo)
         .map((r) => {
           const coords = randomResidentCoords(location.lat, location.lng);
-          return { ...r, lat: coords.lat, lng: coords.lng };
+          return {
+            ...r,
+            lat: coords.lat,
+            lng: coords.lng,
+            city: fullCityLabel,
+            timezone: tz,
+          };
         })
     : [];
 
@@ -530,7 +560,12 @@ export async function saveLocation(location) {
     shortName,
     displayName,
     state,
-    timezone: location.timezone || '',
+    timezone: resolveUSCityTimezone({
+      shortName,
+      state,
+      displayName,
+      timezone: location.timezone || '',
+    }),
     countryCode: 'US',
     source: location.source || 'search',
     savedAt: new Date().toISOString(),
@@ -581,27 +616,39 @@ export function calculatePriority(resident) {
   return { score, reasons };
 }
 
-export function getStatusDisplay(resident) {
-  switch (resident.status) {
-    case 'needs_help':
-      return { key: 'needs_help', label: 'Needs Help', colorGroup: 'red' };
-    case 'missed':
-      return { key: 'missed', label: 'Missed Check-In', colorGroup: 'red' };
-    case 'due':
-      return { key: 'due', label: 'Check-In Due', colorGroup: 'yellow' };
-    case 'safe':
-    default:
-      return { key: 'safe', label: 'Safe', colorGroup: 'green' };
+export function getStatusDisplay(resident, nowMs = Date.now()) {
+  if (resident.status === 'needs_help') {
+    return { key: 'needs_help', label: 'Needs Help', colorGroup: 'red' };
   }
+  if (resident.status === 'missed') {
+    return { key: 'missed', label: 'Missed Check-In', colorGroup: 'red' };
+  }
+  if (resident.nextCheckInAt && Date.parse(resident.nextCheckInAt) <= nowMs) {
+    return { key: 'overdue', label: 'Check-in overdue', colorGroup: 'red' };
+  }
+  if (resident.status === 'due') {
+    return { key: 'due', label: 'Check-In Due', colorGroup: 'yellow' };
+  }
+  return { key: 'safe', label: 'Safe', colorGroup: 'green' };
 }
 
 export async function getResidents() {
+  assertRoleDataAccess('volunteer', 'Viewing the community resident list');
   const { residents } = ensureInitialized();
-  return residents.map((resident) => ({
-    ...resident,
-    priority: calculatePriority(resident),
-    statusDisplay: getStatusDisplay(resident),
-  }));
+  const nowMs = Date.now();
+  return residents.map((resident) => {
+    const statusDisplay = getStatusDisplay(resident, nowMs);
+    const inEmergency =
+      resident.status === 'needs_help' ||
+      resident.status === 'missed' ||
+      statusDisplay.key === 'overdue';
+    return {
+      ...resident,
+      phone: inEmergency ? resident.phone || '' : '',
+      priority: calculatePriority(resident),
+      statusDisplay,
+    };
+  });
 }
 
 export async function getResidentById(id) {
@@ -613,7 +660,14 @@ export async function getCurrentResident() {
   ensureInitialized();
   const id = readStorage(STORAGE_KEYS.CURRENT_RESIDENT_ID);
   if (!id) return null;
-  return getResidentById(id);
+  const { residents } = ensureInitialized();
+  const found = residents.find((r) => r.id === id);
+  if (!found) return null;
+  return {
+    ...found,
+    priority: calculatePriority(found),
+    statusDisplay: getStatusDisplay(found),
+  };
 }
 
 export async function registerResident(profile) {
@@ -646,6 +700,9 @@ export async function registerResident(profile) {
       ...prev,
       name: trimmedName,
       area: trimmedArea,
+      phone: String(profile.phone || prev.phone || '').trim(),
+      city: activeLoc.displayName || activeLoc.shortName || prev.city || '',
+      timezone: resolveUSCityTimezone(activeLoc),
       lat: coords.lat,
       lng: coords.lng,
       livesAlone: Boolean(profile.livesAlone),
@@ -660,6 +717,9 @@ export async function registerResident(profile) {
       id: `res-user-${Date.now()}`,
       name: trimmedName,
       area: trimmedArea,
+      phone: String(profile.phone || '').trim(),
+      city: activeLoc.displayName || activeLoc.shortName || '',
+      timezone: resolveUSCityTimezone(activeLoc),
       lat: coords.lat,
       lng: coords.lng,
       livesAlone: Boolean(profile.livesAlone),
@@ -686,6 +746,7 @@ export async function registerResident(profile) {
 }
 
 export async function submitCheckIn(residentId, type, helpDetails = null) {
+  assertRoleDataAccess('resident', 'Submitting resident check-in');
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
@@ -695,12 +756,12 @@ export async function submitCheckIn(residentId, type, helpDetails = null) {
   const now = new Date();
   const nowIso = now.toISOString();
   const isHelp = type === 'needs_help';
+  const existing = residents[index];
+  const intervalHours = Number(existing.checkInIntervalHours) || CHECKIN_INTERVAL_HOURS;
   const nextCheckIn = isHelp
     ? null
-    : new Date(now.getTime() + CHECKIN_INTERVAL_HOURS * HOUR_MS).toISOString();
+    : new Date(now.getTime() + intervalHours * HOUR_MS).toISOString();
   const nextStatus = isHelp ? 'needs_help' : 'safe';
-
-  const existing = residents[index];
   const hasExactCoords =
     isHelp &&
     helpDetails?.exactLocation &&
@@ -744,6 +805,7 @@ export async function submitCheckIn(residentId, type, helpDetails = null) {
 }
 
 export async function submitOutageReport(residentId, { issueType, details = '' }) {
+  assertRoleDataAccess('resident', 'Submitting utility outage reports');
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
@@ -794,7 +856,8 @@ export async function submitOutageReport(residentId, { issueType, details = '' }
   };
 }
 
-export async function claimCaseForVolunteer(residentId, volunteerName = 'Volunteer') {
+export async function claimCaseForVolunteer(residentId, volunteerName = 'Guest') {
+  assertRoleDataAccess('volunteer', 'Claiming volunteer cases');
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
@@ -806,7 +869,7 @@ export async function claimCaseForVolunteer(residentId, volunteerName = 'Volunte
   const updated = {
     ...prev,
     volunteerStatus: prev.volunteerStatus === 'contacted' ? 'contacted' : 'assigned',
-    assignedTo: String(volunteerName || 'Volunteer').trim(),
+    assignedTo: String(volunteerName || 'Guest').trim() || 'Guest',
     assignedAt: nowIso,
     outageReport: prev.outageReport
       ? {
@@ -827,6 +890,7 @@ export async function claimCaseForVolunteer(residentId, volunteerName = 'Volunte
 }
 
 export async function markCaseContacted(residentId) {
+  assertRoleDataAccess('volunteer', 'Updating case contacted status');
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
@@ -853,7 +917,8 @@ export async function markCaseContacted(residentId) {
   };
 }
 
-export async function markCaseResolved(residentId) {
+export async function markCaseResolved(residentId, resolvedByName = 'Guest') {
+  assertRoleDataAccess('volunteer', 'Resolving volunteer cases');
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
@@ -869,6 +934,7 @@ export async function markCaseResolved(residentId) {
     ...prev,
     status: 'safe',
     volunteerStatus: 'resolved',
+    resolvedBy: String(resolvedByName || 'Guest').trim() || 'Guest',
     resolvedAt: nowIso,
     lastCheckInAt: nowIso,
     nextCheckInAt: nextCheckIn.toISOString(),
@@ -910,6 +976,7 @@ export async function saveEmergencyDebrief(residentId, { reachedInTime, note = '
 }
 
 export async function simulateMissedCheckIn() {
+  assertRoleDataAccess('volunteer', 'Simulating missed check-ins');
   const { residents } = ensureInitialized();
   if (residents.length === 0) {
     throw new Error('Please choose a location first.');
@@ -1322,14 +1389,14 @@ export async function dismissColdBanner(bannerKey) {
 export async function getThemePreference() {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEYS.THEME);
-    return saved === 'light' ? 'light' : 'dark';
+    return saved === 'dark' ? 'dark' : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 
 export async function setThemePreference(theme) {
-  const value = theme === 'light' ? 'light' : 'dark';
+  const value = theme === 'dark' ? 'dark' : 'light';
   try {
     window.localStorage.setItem(STORAGE_KEYS.THEME, value);
   } catch {

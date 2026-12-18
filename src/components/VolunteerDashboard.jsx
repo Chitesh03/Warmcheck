@@ -4,6 +4,7 @@ import { MapContainer, Marker, Popup, TileLayer, useMap } from 'react-leaflet';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Clock,
   ExternalLink,
   Hand,
@@ -25,8 +26,8 @@ import {
   resetDemoData,
   simulateMissedCheckIn,
 } from '../services/data';
-import { getMaskedPhoneDisplay } from '../services/auth';
-import { formatLocationDateTime } from '../utils/formatTime';
+import { getMaskedPhoneDisplay, resolveDisplayName } from '../services/auth';
+import { formatLocationDateTime, resolveUSCityTimezone } from '../utils/formatTime';
 
 const EMERGENCY_PIN_META = {
   'No heat': {
@@ -204,6 +205,7 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
 
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [mapUnlocked, setMapUnlocked] = useState(false);
+  const [demoToolsOpen, setDemoToolsOpen] = useState(false);
 
   const markerRefs = useRef({});
   const mapSectionRef = useRef(null);
@@ -252,7 +254,10 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
     setBusyId(residentId);
     setBannerMsg('');
     try {
-      await claimCaseForVolunteer(residentId, session?.name || 'Volunteer');
+      await claimCaseForVolunteer(
+        residentId,
+        resolveDisplayName(session?.name, session?.email)
+      );
       await loadResidents();
     } finally {
       setBusyId('');
@@ -274,7 +279,10 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
     setBusyId(residentId);
     setBannerMsg('');
     try {
-      await markCaseResolved(residentId);
+      await markCaseResolved(
+        residentId,
+        resolveDisplayName(session?.name, session?.email)
+      );
       await loadResidents();
     } finally {
       setBusyId('');
@@ -323,8 +331,19 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
     }
   }
 
+  const activeResidents = useMemo(
+    () => sortedResidents.filter((r) => r.volunteerStatus !== 'resolved'),
+    [sortedResidents]
+  );
+  const resolvedResidents = useMemo(
+    () => sortedResidents.filter((r) => r.volunteerStatus === 'resolved'),
+    [sortedResidents]
+  );
+
   const helpCount = residents.filter((r) => r.status === 'needs_help').length;
-  const missedCount = residents.filter((r) => r.status === 'missed').length;
+  const missedCount = residents.filter(
+    (r) => r.status === 'missed' || r.statusDisplay?.key === 'overdue'
+  ).length;
   const dueCount = residents.filter((r) => r.status === 'due').length;
   const safeCount = residents.filter((r) => r.status === 'safe').length;
   const assignedCount = residents.filter(
@@ -336,7 +355,7 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
 
   return (
     <div className="space-y-5">
-      {/* Greeting, Demo Banner & Demo Controls */}
+      {/* Greeting, Summary & Demo Tools Menu */}
       <section className="wc-card-enter wc-surface-card rounded-2xl border-2 border-edge bg-surface p-5 shadow-porch sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1.5">
@@ -346,7 +365,7 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
                   className={`h-4 w-4 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}
                   aria-hidden="true"
                 />
-                <span>Welcome, {session.name}</span>
+                <span>Welcome, {resolveDisplayName(session?.name, session?.email)}</span>
               </span>
               <span className="rounded-full border border-amber-500/60 bg-amber-500/15 px-3 py-1 text-sm font-bold text-accent-text">
                 Demo data · {cityLabel}
@@ -365,25 +384,53 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleSimulateMissed}
-              disabled={simulating}
-              className="wc-btn inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 border-amber-500/80 bg-surface px-4 py-2 text-base font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
-            >
-              <Clock className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
-              <span>Simulate missed check-in</span>
-            </button>
+            {/* Compact Demo tools dropdown trigger */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setDemoToolsOpen((prev) => !prev)}
+                aria-expanded={demoToolsOpen}
+                className="wc-btn inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface px-4 py-2 text-base font-bold text-ink hover:border-amber-500 hover:bg-surface-hover"
+              >
+                <span>Demo tools</span>
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform ${demoToolsOpen ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
 
-            <button
-              type="button"
-              onClick={handleResetDemo}
-              disabled={simulating}
-              className="wc-btn inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface px-4 py-2 text-base font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
-            >
-              <RotateCcw className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
-              <span>Reset demo</span>
-            </button>
+              {demoToolsOpen && (
+                <div className="absolute right-0 mt-2 w-72 rounded-2xl border-2 border-edge bg-surface p-3.5 shadow-2xl z-30 space-y-2.5">
+                  <p className="text-xs font-extrabold uppercase tracking-wide text-accent-text">
+                    Demo only — for testing alert &amp; overdue flows
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSimulateMissed();
+                      setDemoToolsOpen(false);
+                    }}
+                    disabled={simulating}
+                    className="wc-btn flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-amber-500/80 bg-canvas px-3.5 py-2 text-sm font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
+                  >
+                    <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Simulate missed check-in</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleResetDemo();
+                      setDemoToolsOpen(false);
+                    }}
+                    disabled={simulating}
+                    className="wc-btn flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-edge bg-canvas px-3.5 py-2 text-sm font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
+                  >
+                    <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Reset demo</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
@@ -430,6 +477,7 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
         {/* Map Column (order-1 on phones/tablets, order-2 on lg+) */}
         <section
+          id="volunteer-map"
           ref={mapSectionRef}
           aria-labelledby="volunteer-map-heading"
           className="wc-card-enter wc-delay-1 wc-surface-card scroll-mt-24 order-1 rounded-2xl border-2 border-edge bg-surface p-4 shadow-porch sm:p-6 lg:order-2 lg:col-span-6 lg:sticky lg:top-24"
@@ -499,6 +547,12 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
               {sortedResidents.map((resident) => {
                 const { lat, lng } = getResidentPinCoords(resident, location);
                 const isHelp = resident.status === 'needs_help';
+                const isEmergency =
+                  isHelp ||
+                  resident.status === 'missed' ||
+                  resident.statusDisplay?.key === 'overdue';
+                const resCity = resident.city || cityLabel;
+                const resTz = resolveUSCityTimezone(resident.timezone ? resident : location);
                 const choices = resident.helpRequest?.choices || [];
                 const emergencyText = isHelp
                   ? choices.length > 0
@@ -509,7 +563,7 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
                 const timeText =
                   formatLocationDateTime(
                     resident.helpRequest?.requestedAt || resident.lastCheckInAt,
-                    location?.timezone
+                    resTz
                   ) || 'No check-in recorded';
                 const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
 
@@ -527,7 +581,7 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
                     }}
                   >
                     <Popup>
-                      <div className="min-w-[210px] space-y-2 text-slate-900">
+                      <div className="min-w-[215px] space-y-2 text-slate-900">
                         <div className="flex flex-wrap items-center justify-between gap-1">
                           <strong className="text-base font-extrabold">{resident.name}</strong>
                           {resident.isDemo && (
@@ -554,8 +608,30 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
                         </p>
 
                         <p className="text-sm">
-                          <strong>Time:</strong> {timeText}
+                          <strong>Time ({resCity}):</strong> {timeText}
                         </p>
+
+                        {isEmergency && resident.phone && (
+                          <div className="rounded-lg border border-red-300 bg-red-50 p-2 space-y-1.5">
+                            <p className="text-xs font-extrabold text-red-900">
+                              Emergency Phone: {resident.phone}
+                            </p>
+                            <a
+                              href={`tel:${resident.phone.replace(/[^0-9+]/g, '')}`}
+                              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-sm font-extrabold text-white hover:bg-red-500"
+                            >
+                              <PhoneCall className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              <span>Call {resident.phone}</span>
+                            </a>
+                          </div>
+                        )}
+
+                        {resident.volunteerStatus === 'resolved' && resident.resolvedBy && (
+                          <p className="text-xs font-bold text-emerald-800">
+                            Resolved by {resident.resolvedBy} at{' '}
+                            {formatLocationDateTime(resident.resolvedAt, resTz)}
+                          </p>
+                        )}
 
                         <a
                           href={directionsUrl}
@@ -607,14 +683,18 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
           </div>
 
           <ul className="space-y-3">
-            {sortedResidents.map((resident) => {
+            {activeResidents.map((resident) => {
               const isSelected = resident.id === selectedResidentId;
               const isHelp = resident.status === 'needs_help';
               const statusMeta = resident.statusDisplay || { label: 'Safe', colorGroup: 'green' };
+              const isEmergency =
+                isHelp || resident.status === 'missed' || statusMeta.key === 'overdue';
+              const resCity = resident.city || cityLabel;
+              const resTz = resolveUSCityTimezone(resident.timezone ? resident : location);
               const timeText =
                 formatLocationDateTime(
                   resident.helpRequest?.requestedAt || resident.lastCheckInAt,
-                  location?.timezone
+                  resTz
                 ) || 'Not checked in yet';
 
               return (
@@ -710,11 +790,10 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
                     )}
 
                     <p className="mt-2 text-sm font-bold text-ink-muted">
-                      Updated: {timeText}
+                      Updated: {timeText} · {resCity}
                       {resident.volunteerStatus === 'assigned' &&
                         ` · Assigned${resident.assignedTo ? ` (${resident.assignedTo})` : ''}`}
                       {resident.volunteerStatus === 'contacted' && ' · Contacted'}
-                      {resident.volunteerStatus === 'resolved' && ' · Resolved'}
                     </p>
                     {isHelp &&
                       resident.volunteerStatus === 'none' &&
@@ -728,9 +807,20 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
                       )}
                   </button>
 
-                  {/* Volunteer action buttons (never trigger map zoom) */}
+                  {/* Volunteer action buttons & emergency Call link (never trigger map zoom) */}
                   {resident.status !== 'safe' && (
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-edge-subtle pt-3">
+                      {isEmergency && resident.phone && (
+                        <a
+                          href={`tel:${resident.phone.replace(/[^0-9+]/g, '')}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="wc-btn inline-flex min-h-[48px] items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-base font-extrabold text-white hover:bg-red-500"
+                        >
+                          <PhoneCall className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>Call ({resident.phone})</span>
+                        </a>
+                      )}
+
                       {resident.volunteerStatus === 'none' && (
                         <button
                           type="button"
@@ -779,6 +869,49 @@ export default function VolunteerDashboard({ session, location, theme, onLogout 
               );
             })}
           </ul>
+
+          {/* Dedicated Resolved Cases Section */}
+          {resolvedResidents.length > 0 && (
+            <div className="mt-6 border-t-2 border-edge-subtle pt-5 space-y-3">
+              <h3 className="font-display text-lg font-extrabold text-ink">
+                Resolved ({resolvedResidents.length})
+              </h3>
+              <ul className="space-y-2.5">
+                {resolvedResidents.map((resident) => {
+                  const resCity = resident.city || cityLabel;
+                  const resTz = resolveUSCityTimezone(resident.timezone ? resident : location);
+                  const resolvedTime =
+                    formatLocationDateTime(
+                      resident.resolvedAt || resident.lastCheckInAt,
+                      resTz
+                    ) || 'Recently';
+                  return (
+                    <li
+                      key={resident.id}
+                      className="rounded-xl border border-edge-subtle bg-canvas p-3.5 space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectPerson(resident)}
+                          className="text-left text-base font-extrabold text-ink hover:underline"
+                        >
+                          {resident.name} · {resident.area}
+                        </button>
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-0.5 text-xs font-extrabold text-slate-950">
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Resolved</span>
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-ink-muted">
+                        Resolved by {resolveDisplayName(resident.resolvedBy)} at {resolvedTime} ({resCity})
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
         </section>
       </div>
     </div>

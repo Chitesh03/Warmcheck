@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import VolunteerAuthPanel from '../components/VolunteerAuthPanel';
 import VolunteerDashboard from '../components/VolunteerDashboard';
-import { getVolunteerSession, signOutVolunteer } from '../services/auth';
+import { getVolunteerSession, logoutAll } from '../services/auth';
 
 export default function VolunteerPage({ location, theme }) {
+  const navigate = useNavigate();
   const [checkingSession, setCheckingSession] = useState(true);
   const [session, setSession] = useState({
     signedIn: false,
@@ -34,8 +36,8 @@ export default function VolunteerPage({ location, theme }) {
   }, []);
 
   async function handleLogout() {
-    const cleared = await signOutVolunteer();
-    setSession(cleared);
+    await logoutAll();
+    navigate('/', { replace: true });
   }
 
   if (checkingSession) {

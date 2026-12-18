@@ -1,3 +1,5 @@
+import { resolveUSCityTimezone } from '../utils/formatTime.js';
+
 const WEATHER_CODE_LABELS = {
   0: 'Clear sky',
   1: 'Mainly clear',
@@ -153,7 +155,13 @@ export async function searchCities(query) {
       admin1: formatted.state,
       countryCode: 'US',
       population: item.population || 0,
-      timezone: item.timezone || '',
+      timezone:
+        item.timezone ||
+        resolveUSCityTimezone({
+          shortName: formatted.shortName,
+          state: formatted.state,
+          displayName: formatted.displayName,
+        }),
       displayName: formatted.displayName,
       lat: item.latitude,
       lng: item.longitude,
