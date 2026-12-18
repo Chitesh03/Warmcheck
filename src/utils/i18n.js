@@ -23,7 +23,7 @@ export const TRANSLATIONS = {
     dismissAlert: 'Dismiss for 4 hours',
     recommendedAction: 'Recommended action',
     footerTagline: 'WarmCheck — Community cold-snap wellness network for neighbors across the USA.',
-    footerDemoNote: 'Demo mode uses local browser storage. For life-threatening emergencies, call 911.',
+    footerSafetyNote: 'For life-threatening emergencies, call 911.',
   },
   es: {
     brandSubtitle: 'Control de bienestar invernal en EE. UU.',
@@ -49,7 +49,7 @@ export const TRANSLATIONS = {
     dismissAlert: 'Ocultar por 4 horas',
     recommendedAction: 'Acción recomendada',
     footerTagline: 'WarmCheck — Red comunitaria de apoyo ante olas de frío en EE. UU.',
-    footerDemoNote: 'Modo demo usa almacenamiento local. Para emergencias graves, llame al 911.',
+    footerSafetyNote: 'Para emergencias graves, llame al 911.',
   },
 };
 

@@ -1,9 +1,59 @@
+import { isSupabaseConfigured, supabase } from './supabase.js';
+
 const VOLUNTEER_SESSION_KEY = 'warmcheck_volunteer_session_v1';
 const VOLUNTEER_ACCOUNTS_KEY = 'warmcheck_volunteer_accounts_v1';
 const RESIDENT_SESSION_KEY = 'warmcheck_resident_session_v1';
 const RESIDENT_ACCOUNTS_KEY = 'warmcheck_resident_accounts_v1';
 const SELECTED_ROLE_KEY = 'warmcheck_selected_role_v1';
+const AUTH_CACHE_KEY = 'warmcheck_auth_cache_v1';
 const PBKDF2_ITERATIONS = 100000;
+
+const EMPTY_SESSION = {
+  signedIn: false,
+  userId: '',
+  role: null,
+  name: '',
+  email: '',
+  phone: '',
+  city: '',
+};
+
+let authListenerAttached = false;
+let initPromise = null;
+
+function cleanDisplayName(name) {
+  return String(name || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function isPlaceholderDisplayName(name) {
+  const cleaned = cleanDisplayName(name);
+  return !cleaned || /^(resident|volunteer)$/i.test(cleaned);
+}
+
+export function resolveDisplayName(name, email = '') {
+  const cleaned = cleanDisplayName(name);
+  if (!isPlaceholderDisplayName(cleaned)) {
+    return cleaned;
+  }
+  const emailStr = String(email || '').trim();
+  if (emailStr.includes('@')) {
+    const localPart = cleanDisplayName(emailStr.split('@')[0]);
+    if (localPart) return localPart;
+  }
+  return 'Guest';
+}
+
+function readSavedCityLabel() {
+  try {
+    const raw = window.localStorage.getItem('warmcheck_location_v1');
+    const parsed = raw ? JSON.parse(raw) : null;
+    return String(parsed?.displayName || parsed?.shortName || '').trim();
+  } catch {
+    return '';
+  }
+}
 
 export function getSelectedRole() {
   try {
@@ -11,6 +61,24 @@ export function getSelectedRole() {
     return val === 'resident' || val === 'volunteer' ? val : null;
   } catch {
     return null;
+  }
+}
+
+export function setSelectedRole(role) {
+  try {
+    if (role === 'resident' || role === 'volunteer') {
+      window.localStorage.setItem(SELECTED_ROLE_KEY, role);
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function clearSelectedRole() {
+  try {
+    window.localStorage.removeItem(SELECTED_ROLE_KEY);
+  } catch {
+    // Ignore storage error
   }
 }
 
@@ -37,90 +105,304 @@ export function subscribeAuthChange(callback) {
   };
 }
 
+function writeCachedSession(session) {
+  try {
+    if (session?.signedIn) {
+      const normalized = {
+        signedIn: true,
+        userId: String(session.userId || ''),
+        role: session.role === 'volunteer' ? 'volunteer' : 'resident',
+        name: resolveDisplayName(session.name, session.email),
+        email: String(session.email || '').trim().toLowerCase(),
+        phone: String(session.phone || '').trim(),
+        city: String(session.city || '').trim(),
+      };
+      window.localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify(normalized));
+      setSelectedRole(normalized.role);
+      return normalized;
+    }
+    window.localStorage.removeItem(AUTH_CACHE_KEY);
+    clearSelectedRole();
+    return { ...EMPTY_SESSION };
+  } catch {
+    return session?.signedIn ? session : { ...EMPTY_SESSION };
+  }
+}
+
 export function getAuthSession() {
   try {
     const role = getSelectedRole();
+    const rawCache = window.localStorage.getItem(AUTH_CACHE_KEY);
+    if (rawCache) {
+      const parsed = JSON.parse(rawCache);
+      if (
+        parsed?.signedIn &&
+        (parsed.role === 'resident' || parsed.role === 'volunteer') &&
+        (!role || parsed.role === role)
+      ) {
+        return {
+          signedIn: true,
+          userId: String(parsed.userId || ''),
+          role: parsed.role,
+          name: resolveDisplayName(parsed.name, parsed.email),
+          email: String(parsed.email || ''),
+          phone: String(parsed.phone || ''),
+          city: String(parsed.city || ''),
+        };
+      }
+    }
+
     if (role === 'volunteer') {
       const raw = window.localStorage.getItem(VOLUNTEER_SESSION_KEY);
       const parsed = raw ? JSON.parse(raw) : null;
       if (parsed?.signedIn) {
         return {
           signedIn: true,
+          userId: String(parsed.userId || ''),
           role: 'volunteer',
           name: resolveDisplayName(parsed.name, parsed.email),
           email: String(parsed.email || ''),
           phone: String(parsed.phone || ''),
-          isDemo: Boolean(parsed.isDemo),
+          city: String(parsed.city || ''),
         };
       }
     }
-
     if (role === 'resident') {
       const raw = window.localStorage.getItem(RESIDENT_SESSION_KEY);
       const parsed = raw ? JSON.parse(raw) : null;
       if (parsed?.signedIn) {
         return {
           signedIn: true,
+          userId: String(parsed.userId || ''),
           role: 'resident',
           name: resolveDisplayName(parsed.name, parsed.email),
           email: String(parsed.email || ''),
           phone: String(parsed.phone || ''),
-          isDemo: false,
+          city: String(parsed.city || ''),
         };
       }
     }
 
-    return { signedIn: false, role: null, name: '', email: '', phone: '', isDemo: false };
+    return { ...EMPTY_SESSION };
   } catch {
-    return { signedIn: false, role: null, name: '', email: '', phone: '', isDemo: false };
+    return { ...EMPTY_SESSION };
   }
 }
 
-export function setSelectedRole(role) {
-  try {
-    if (role === 'resident' || role === 'volunteer') {
-      window.localStorage.setItem(SELECTED_ROLE_KEY, role);
-    } else {
-      window.localStorage.removeItem(SELECTED_ROLE_KEY);
-    }
-  } catch {
-    // Ignore storage quota errors
+export function formatAndValidateUSPhone(rawPhone) {
+  const value = String(rawPhone || '').trim();
+  const invalidError = new Error('Enter a valid US phone number');
+  invalidError.field = 'phone';
+
+  if (!value || /[a-zA-Z]/.test(value)) {
+    throw invalidError;
   }
-}
 
-export function clearSelectedRole() {
-  setSelectedRole(null);
-}
-
-export function normalizeVolunteerName(name) {
-  return String(name || '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
-}
-
-function cleanDisplayName(name) {
-  return String(name || '')
-    .trim()
-    .replace(/\s+/g, ' ');
-}
-
-function isPlaceholderDisplayName(name) {
-  const cleaned = cleanDisplayName(name);
-  return !cleaned || /^(resident|volunteer|demo volunteer)$/i.test(cleaned);
-}
-
-export function resolveDisplayName(name, email = '') {
-  const cleaned = cleanDisplayName(name);
-  if (!isPlaceholderDisplayName(cleaned)) {
-    return cleaned;
+  let digits = value.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) {
+    digits = digits.slice(1);
   }
-  const emailStr = String(email || '').trim();
-  if (emailStr.includes('@')) {
-    const localPart = cleanDisplayName(emailStr.split('@')[0]);
-    if (localPart) return localPart;
+
+  if (digits.length !== 10) {
+    throw invalidError;
   }
-  return 'Guest';
+
+  if (digits[0] < '2' || digits[0] > '9' || digits[3] < '2' || digits[3] > '9') {
+    throw invalidError;
+  }
+
+  const area = digits.slice(0, 3);
+  const exchange = digits.slice(3, 6);
+  const line = digits.slice(6);
+  return {
+    digits,
+    formatted: `(${area}) ${exchange}-${line}`,
+  };
+}
+
+export function formatUSPhoneInput(rawPhone) {
+  let digits = String(rawPhone || '').replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) {
+    digits = digits.slice(1);
+  }
+  digits = digits.slice(0, 10);
+  if (!digits) return '';
+  if (digits.length <= 3) return `(${digits}`;
+  if (digits.length <= 6) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
+  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+}
+
+export function getMaskedPhoneDisplay(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  const last4 = digits.length >= 4 ? digits.slice(-4) : '0000';
+  return `WarmCheck Relay (***) ***-${last4}`;
+}
+
+function mapSupabaseAuthError(error, fallbackMessage) {
+  const msg = String(error?.message || '').trim();
+  const lower = msg.toLowerCase();
+  if (!msg) return fallbackMessage;
+  if (lower.includes('invalid login credentials')) {
+    return 'Email or password is incorrect.';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'Please confirm your email address before logging in.';
+  }
+  if (lower.includes('already registered') || lower.includes('already exists')) {
+    return 'An account with this email already exists.';
+  }
+  if (lower.includes('password should be')) {
+    return 'Password must be at least 6 characters.';
+  }
+  if (lower.includes('rate limit') || lower.includes('too many requests')) {
+    return 'Too many attempts. Please wait a moment and try again.';
+  }
+  if (lower.includes('invalid email')) {
+    return 'Please enter a valid email address.';
+  }
+  return msg;
+}
+
+async function fetchOrCreateProfile(user, fallback = {}) {
+  if (!isSupabaseConfigured || !supabase || !user?.id) {
+    return null;
+  }
+
+  const { data: existing, error: fetchError } = await supabase
+    .from('profiles')
+    .select('id, name, role, phone, city')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (fetchError) {
+    throw new Error(fetchError.message || 'Could not load your user profile.');
+  }
+
+  if (existing) {
+    return existing;
+  }
+
+  const meta = user.user_metadata || {};
+  const profileRow = {
+    id: user.id,
+    name: resolveDisplayName(fallback.name || meta.name, user.email),
+    role:
+      fallback.role === 'volunteer' || meta.role === 'volunteer' ? 'volunteer' : 'resident',
+    phone: String(fallback.phone || meta.phone || '').trim(),
+    city: String(fallback.city || meta.city || readSavedCityLabel()).trim(),
+  };
+
+  const { data: inserted, error: insertError } = await supabase
+    .from('profiles')
+    .upsert(profileRow, { onConflict: 'id' })
+    .select('id, name, role, phone, city')
+    .single();
+
+  if (insertError) {
+    throw new Error(insertError.message || 'Could not save your user profile.');
+  }
+
+  return inserted;
+}
+
+async function applySupabaseUserSession(user, fallbackProfile = {}) {
+  if (!user) {
+    writeCachedSession(null);
+    emitAuthChange();
+    return { ...EMPTY_SESSION };
+  }
+
+  const profile = await fetchOrCreateProfile(user, fallbackProfile);
+  const role = profile?.role === 'volunteer' ? 'volunteer' : 'resident';
+  const session = writeCachedSession({
+    signedIn: true,
+    userId: user.id,
+    role,
+    name: resolveDisplayName(profile?.name || user.user_metadata?.name, user.email),
+    email: String(user.email || '').toLowerCase(),
+    phone: String(profile?.phone || user.user_metadata?.phone || ''),
+    city: String(profile?.city || user.user_metadata?.city || ''),
+  });
+  emitAuthChange();
+  return session;
+}
+
+export async function initAuthSession() {
+  if (!isSupabaseConfigured || !supabase) {
+    return getAuthSession();
+  }
+
+  if (!authListenerAttached) {
+    authListenerAttached = true;
+    supabase.auth.onAuthStateChange(async (event, sbSession) => {
+      if (sbSession?.user) {
+        try {
+          await applySupabaseUserSession(sbSession.user);
+        } catch {
+          // Keep fallback metadata if profile read temporarily fails
+          writeCachedSession({
+            signedIn: true,
+            userId: sbSession.user.id,
+            role:
+              sbSession.user.user_metadata?.role === 'volunteer' ? 'volunteer' : 'resident',
+            name: resolveDisplayName(
+              sbSession.user.user_metadata?.name,
+              sbSession.user.email
+            ),
+            email: sbSession.user.email || '',
+            phone: sbSession.user.user_metadata?.phone || '',
+            city: sbSession.user.user_metadata?.city || '',
+          });
+          emitAuthChange();
+        }
+      } else if (event === 'SIGNED_OUT') {
+        writeSession(null);
+        try {
+          window.localStorage.removeItem(RESIDENT_SESSION_KEY);
+        } catch {}
+        writeCachedSession(null);
+        emitAuthChange();
+      } else {
+        writeCachedSession(null);
+        emitAuthChange();
+      }
+    });
+  }
+
+  if (!initPromise) {
+    initPromise = (async () => {
+      try {
+        const {
+          data: { session: sbSession },
+        } = await supabase.auth.getSession();
+        if (sbSession?.user) {
+          return await applySupabaseUserSession(sbSession.user);
+        }
+        writeCachedSession(null);
+        emitAuthChange();
+        return { ...EMPTY_SESSION };
+      } catch {
+        return getAuthSession();
+      } finally {
+        initPromise = null;
+      }
+    })();
+  }
+
+  return initPromise;
+}
+
+// ---------- Local test / offline helpers preserved ----------
+
+function normalizeNameForCompare(name) {
+  return cleanDisplayName(name).toLowerCase();
+}
+
+function getCrypto() {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
+    return globalThis.crypto;
+  }
+  return null;
 }
 
 function bytesToHex(bytes) {
@@ -148,21 +430,19 @@ function constantTimeEqualHex(a, b) {
 }
 
 async function derivePasswordHash(password, saltBytes) {
-  const cryptoApi = globalThis.crypto;
-  if (!cryptoApi?.subtle) {
+  const cryptoObj = getCrypto();
+  if (!cryptoObj?.subtle) {
     throw new Error('Secure password hashing is unavailable in this browser.');
   }
-
   const encoder = new TextEncoder();
-  const keyMaterial = await cryptoApi.subtle.importKey(
+  const keyMaterial = await cryptoObj.subtle.importKey(
     'raw',
-    encoder.encode(password),
-    'PBKDF2',
+    encoder.encode(String(password)),
+    { name: 'PBKDF2' },
     false,
     ['deriveBits']
   );
-
-  const derivedBits = await cryptoApi.subtle.deriveBits(
+  const derivedBits = await cryptoObj.subtle.deriveBits(
     {
       name: 'PBKDF2',
       salt: saltBytes,
@@ -172,87 +452,24 @@ async function derivePasswordHash(password, saltBytes) {
     keyMaterial,
     256
   );
-
   return bytesToHex(new Uint8Array(derivedBits));
 }
 
 async function createSaltedHash(password) {
+  const cryptoObj = getCrypto();
+  if (!cryptoObj?.getRandomValues) {
+    throw new Error('Secure random generator is unavailable in this browser.');
+  }
   const saltBytes = new Uint8Array(16);
-  globalThis.crypto.getRandomValues(saltBytes);
+  cryptoObj.getRandomValues(saltBytes);
   const hashHex = await derivePasswordHash(password, saltBytes);
-  return {
-    saltHex: bytesToHex(saltBytes),
-    hashHex,
-  };
-}
-
-export const INVALID_US_PHONE_MESSAGE = 'Enter a valid US phone number';
-export const INVALID_LOGIN_MESSAGE = 'Gmail or password is incorrect.';
-
-export function formatUSPhoneInput(raw) {
-  let digits = String(raw || '').replace(/\D/g, '');
-  if (digits.length === 11 && digits.startsWith('1')) {
-    digits = digits.slice(1);
-  }
-  digits = digits.slice(0, 10);
-  if (digits.length <= 3) return digits;
-  if (digits.length <= 6) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
-  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
-}
-
-/**
- * Extract 10 US phone digits ignoring +1 (or leading 1), spaces, dashes, and brackets.
- * Returns null when the input is not a valid 10-digit NANP US phone number.
- */
-function extractUSPhoneDigits(rawPhone) {
-  const trimmed = String(rawPhone ?? '').trim();
-  if (!trimmed || !/^[+\d\s()-]+$/.test(trimmed)) {
-    return null;
-  }
-
-  const compact = trimmed.replace(/[\s()-]/g, '');
-  let digits = '';
-
-  if (compact.startsWith('+')) {
-    if (!/^\+1\d{10}$/.test(compact)) {
-      return null;
-    }
-    digits = compact.slice(2);
-  } else if (/^1\d{10}$/.test(compact)) {
-    digits = compact.slice(1);
-  } else if (/^\d{10}$/.test(compact)) {
-    digits = compact;
-  } else {
-    return null;
-  }
-
-  return /^[2-9]\d{2}[2-9]\d{6}$/.test(digits) ? digits : null;
-}
-
-/**
- * Validate and normalize a US phone number (NANP 10-digit rules).
- * Accepts 10 digits with optional +1 prefix, spaces, dashes, or brackets.
- * Area code and 3-digit exchange must each start with 2-9.
- */
-export function formatAndValidateUSPhone(rawPhone) {
-  const digits = extractUSPhoneDigits(rawPhone);
-  if (!digits) {
-    const error = new Error(INVALID_US_PHONE_MESSAGE);
-    error.field = 'phone';
-    throw error;
-  }
-
-  return {
-    digits,
-    formatted: `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`,
-  };
+  return { saltHex: bytesToHex(saltBytes), hashHex };
 }
 
 function readAccounts() {
   try {
     const raw = window.localStorage.getItem(VOLUNTEER_ACCOUNTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -270,11 +487,12 @@ function writeSession(session) {
         VOLUNTEER_SESSION_KEY,
         JSON.stringify({
           signedIn: true,
+          userId: session.userId || '',
           name: cleanDisplayName(session.name || ''),
           age: session.age ?? null,
           email: session.email || '',
           phone: session.phone || '',
-          isDemo: Boolean(session.isDemo),
+          city: session.city || '',
         })
       );
     } else {
@@ -286,9 +504,25 @@ function writeSession(session) {
 }
 
 export async function getVolunteerSession() {
+  if (isSupabaseConfigured && supabase) {
+    const current = await initAuthSession();
+    if (current.signedIn && current.role === 'volunteer') {
+      return {
+        signedIn: true,
+        userId: current.userId,
+        name: current.name,
+        age: null,
+        email: current.email,
+        phone: current.phone,
+        city: current.city,
+      };
+    }
+  }
   try {
     const raw = window.localStorage.getItem(VOLUNTEER_SESSION_KEY);
-    if (!raw) return { signedIn: false, name: '', age: null, email: '', phone: '', isDemo: false };
+    if (!raw) {
+      return { signedIn: false, name: '', age: null, email: '', phone: '' };
+    }
     const parsed = JSON.parse(raw);
     if (parsed?.signedIn) {
       return {
@@ -297,20 +531,16 @@ export async function getVolunteerSession() {
         age: typeof parsed.age === 'number' ? parsed.age : null,
         email: String(parsed.email || ''),
         phone: String(parsed.phone || ''),
-        isDemo: Boolean(parsed.isDemo),
+        city: String(parsed.city || ''),
       };
     }
-    return { signedIn: false, name: '', age: null, email: '', phone: '', isDemo: false };
+    return { signedIn: false, name: '', age: null, email: '', phone: '' };
   } catch {
-    return { signedIn: false, name: '', age: null, email: '', phone: '', isDemo: false };
+    return { signedIn: false, name: '', age: null, email: '', phone: '' };
   }
 }
 
-export function getMaskedPhoneDisplay(rawPhone) {
-  const digits = extractUSPhoneDigits(rawPhone);
-  if (!digits) return 'WarmCheck Relay Active';
-  return `(***) ***-${digits.slice(6)}`;
-}
+const INVALID_LOGIN_MESSAGE = 'Email or password is incorrect.';
 
 export async function signUpVolunteer({
   fullName,
@@ -319,20 +549,21 @@ export async function signUpVolunteer({
   phone,
   password,
   confirmPassword,
-  waiverAccepted,
+  waiverAccepted = true,
   emergencyContactName = '',
   emergencyContactPhone = '',
-  availabilityHours = 'Flexible',
+  availabilityHours = '',
+  city = '',
 }) {
   const displayName = cleanDisplayName(fullName);
-  const normalizedName = normalizeVolunteerName(displayName);
+  const normalizedName = normalizeNameForCompare(displayName);
   const ageText = String(age ?? '').trim();
   const cleanEmail = String(email || '').trim().toLowerCase();
   const rawPassword = String(password || '');
-  const rawConfirm = String(confirmPassword || '');
+  const rawConfirm = String(confirmPassword ?? '');
   const cleanEmergencyName = cleanDisplayName(emergencyContactName);
   const rawEmergencyPhone = String(emergencyContactPhone || '').trim();
-  const cleanAvailability = String(availabilityHours || 'Flexible').trim();
+  const cleanAvailability = String(availabilityHours || '').trim();
 
   if (!displayName) {
     const error = new Error('Please enter your full name.');
@@ -358,8 +589,8 @@ export async function signUpVolunteer({
     throw error;
   }
 
-  if (!/^[^\s@]+@gmail\.com$/i.test(cleanEmail)) {
-    const error = new Error('Please enter a valid @gmail.com address.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    const error = new Error('Please enter a valid email address.');
     error.field = 'email';
     throw error;
   }
@@ -395,10 +626,73 @@ export async function signUpVolunteer({
     throw error;
   }
 
+  const resolvedCity = String(city || readSavedCityLabel()).trim();
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.auth.signUp({
+      email: cleanEmail,
+      password: rawPassword,
+      options: {
+        data: {
+          name: displayName,
+          role: 'volunteer',
+          phone: parsedPhone.formatted,
+          city: resolvedCity,
+          age: numericAge,
+          emergencyContactName: cleanEmergencyName,
+          emergencyContactPhone: parsedEmergencyPhone ? parsedEmergencyPhone.formatted : '',
+          availabilityHours: cleanAvailability,
+        },
+      },
+    });
+
+    if (error) {
+      throw new Error(mapSupabaseAuthError(error, 'Unable to create volunteer account.'));
+    }
+
+    if (!data?.user?.id) {
+      throw new Error('Unable to create volunteer account. Please try again.');
+    }
+
+    const { error: profileError } = await supabase.from('profiles').upsert(
+      {
+        id: data.user.id,
+        name: displayName,
+        role: 'volunteer',
+        phone: parsedPhone.formatted,
+        city: resolvedCity,
+      },
+      { onConflict: 'id' }
+    );
+
+    if (profileError) {
+      if (!data.session) {
+        throw new Error(
+          'Account created! Please confirm your email address, then log in.'
+        );
+      }
+      throw new Error(profileError.message || 'Could not save volunteer profile.');
+    }
+
+    if (!data.session) {
+      throw new Error(
+        'Account created! Please check your email to confirm your account before logging in.'
+      );
+    }
+
+    return applySupabaseUserSession(data.user, {
+      name: displayName,
+      role: 'volunteer',
+      phone: parsedPhone.formatted,
+      city: resolvedCity,
+    });
+  }
+
+  // Fallback for offline/non-Supabase unit tests
   const accounts = readAccounts();
 
   if (accounts.some((acc) => String(acc.email || '').toLowerCase() === cleanEmail)) {
-    const error = new Error('An account with this Gmail address already exists.');
+    const error = new Error('An account with this email already exists.');
     error.field = 'email';
     throw error;
   }
@@ -425,6 +719,7 @@ export async function signUpVolunteer({
     email: cleanEmail,
     phone: parsedPhone.formatted,
     phoneDigits: parsedPhone.digits,
+    city: resolvedCity,
     emergencyContactName: cleanEmergencyName,
     emergencyContactPhone: parsedEmergencyPhone ? parsedEmergencyPhone.formatted : '',
     availabilityHours: cleanAvailability,
@@ -436,19 +731,20 @@ export async function signUpVolunteer({
 
   writeAccounts([...accounts, newAccount]);
 
-  const session = {
+  const session = writeCachedSession({
     signedIn: true,
+    userId: newAccount.id,
+    role: 'volunteer',
     name: newAccount.name,
     age: newAccount.age,
     email: newAccount.email,
     phone: newAccount.phone,
-    isDemo: false,
-  };
+    city: newAccount.city,
+  });
   writeSession(session);
   try {
     window.localStorage.removeItem(RESIDENT_SESSION_KEY);
   } catch {}
-  setSelectedRole('volunteer');
   emitAuthChange();
   return session;
 }
@@ -457,8 +753,21 @@ export async function signInVolunteer({ email, identifier, password }) {
   const rawEmail = String(email ?? identifier ?? '').trim().toLowerCase();
   const rawPassword = String(password || '');
 
-  if (!/^[^\s@]+@gmail\.com$/i.test(rawEmail) || !rawPassword) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || !rawPassword) {
     throw new Error(INVALID_LOGIN_MESSAGE);
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: rawEmail,
+      password: rawPassword,
+    });
+
+    if (error) {
+      throw new Error(mapSupabaseAuthError(error, INVALID_LOGIN_MESSAGE));
+    }
+
+    return applySupabaseUserSession(data.user, { role: 'volunteer' });
   }
 
   const accounts = readAccounts();
@@ -479,52 +788,44 @@ export async function signInVolunteer({ email, identifier, password }) {
     throw new Error(INVALID_LOGIN_MESSAGE);
   }
 
-  const session = {
+  const session = writeCachedSession({
     signedIn: true,
+    userId: account.id,
+    role: 'volunteer',
     name: account.name,
     age: account.age ?? null,
     email: account.email || '',
     phone: account.phone || '',
-    isDemo: false,
-  };
+    city: account.city || '',
+  });
   writeSession(session);
   try {
     window.localStorage.removeItem(RESIDENT_SESSION_KEY);
   } catch {}
-  setSelectedRole('volunteer');
-  emitAuthChange();
-  return session;
-}
-
-export async function signInDemoVolunteer() {
-  const session = {
-    signedIn: true,
-    name: 'Guest',
-    age: null,
-    email: '',
-    phone: '',
-    isDemo: true,
-  };
-  writeSession(session);
-  try {
-    window.localStorage.removeItem(RESIDENT_SESSION_KEY);
-  } catch {}
-  setSelectedRole('volunteer');
   emitAuthChange();
   return session;
 }
 
 export async function signOutVolunteer() {
+  if (isSupabaseConfigured && supabase) {
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // Continue clearing local cache
+    }
+  }
   writeSession(null);
-  clearSelectedRole();
+  writeCachedSession(null);
   emitAuthChange();
-  return { signedIn: false, name: '', age: null, email: '', phone: '', isDemo: false };
+  return { signedIn: false, name: '', age: null, email: '', phone: '' };
 }
 
 export async function activateResidentSession({
+  userId = '',
   name = '',
   email = '',
   phone = '',
+  city = '',
 } = {}) {
   let prevSession = null;
   try {
@@ -534,32 +835,152 @@ export async function activateResidentSession({
     prevSession = null;
   }
   const cleanEmail = String(email || prevSession?.email || '').trim().toLowerCase();
-  const session = {
+  const session = writeCachedSession({
     signedIn: true,
+    userId: String(userId || prevSession?.userId || ''),
     role: 'resident',
     name: resolveDisplayName(name, cleanEmail),
     email: cleanEmail,
     phone: String(phone || prevSession?.phone || '').trim(),
-  };
+    city: String(city || prevSession?.city || readSavedCityLabel()).trim(),
+  });
   writeSession(null);
   try {
     window.localStorage.setItem(RESIDENT_SESSION_KEY, JSON.stringify(session));
   } catch {}
-  setSelectedRole('resident');
   emitAuthChange();
   return session;
+}
+
+export async function signUpResident({
+  fullName,
+  email,
+  password,
+  phone,
+  city = '',
+  area = '',
+  livesAlone = false,
+  hasHeating = true,
+  usesMedicalEquipment = false,
+  emergencyContact = null,
+}) {
+  const displayName = cleanDisplayName(fullName);
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const rawPassword = String(password || '');
+
+  if (!displayName) {
+    const err = new Error('Please enter your full name.');
+    err.field = 'name';
+    throw err;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    const err = new Error('Please enter a valid email address.');
+    err.field = 'email';
+    throw err;
+  }
+  if (rawPassword.length < 6) {
+    const err = new Error('Password must be at least 6 characters.');
+    err.field = 'password';
+    throw err;
+  }
+
+  const parsedPhone = formatAndValidateUSPhone(phone);
+  const resolvedCity = String(city || readSavedCityLabel()).trim();
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.auth.signUp({
+      email: cleanEmail,
+      password: rawPassword,
+      options: {
+        data: {
+          name: displayName,
+          role: 'resident',
+          phone: parsedPhone.formatted,
+          city: resolvedCity,
+          area: String(area || '').trim(),
+          livesAlone: Boolean(livesAlone),
+          hasHeating: Boolean(hasHeating),
+          usesMedicalEquipment: Boolean(usesMedicalEquipment),
+          emergencyContact: emergencyContact || null,
+        },
+      },
+    });
+
+    if (error) {
+      throw new Error(mapSupabaseAuthError(error, 'Could not create resident account.'));
+    }
+
+    if (!data?.user?.id) {
+      throw new Error('Could not create resident account. Please try again.');
+    }
+
+    const { error: profileError } = await supabase.from('profiles').upsert(
+      {
+        id: data.user.id,
+        name: displayName,
+        role: 'resident',
+        phone: parsedPhone.formatted,
+        city: resolvedCity,
+      },
+      { onConflict: 'id' }
+    );
+
+    if (profileError) {
+      if (!data.session) {
+        throw new Error(
+          'Account created! Please confirm your email address, then log in.'
+        );
+      }
+      throw new Error(profileError.message || 'Could not save your resident profile.');
+    }
+
+    if (!data.session) {
+      throw new Error(
+        'Account created! Please check your email to confirm your account before logging in.'
+      );
+    }
+
+    return applySupabaseUserSession(data.user, {
+      name: displayName,
+      role: 'resident',
+      phone: parsedPhone.formatted,
+      city: resolvedCity,
+    });
+  }
+
+  return activateResidentSession({
+    userId: `res-acc-${Date.now()}`,
+    name: displayName,
+    email: cleanEmail,
+    phone: parsedPhone.formatted,
+    city: resolvedCity,
+  });
 }
 
 export async function signInResident({ email, password }) {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const rawPassword = String(password || '');
 
-  if (!/^[^\s@]+@gmail\.com$/i.test(cleanEmail) || rawPassword.length < 6) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || rawPassword.length < 6) {
     throw new Error(
-      'Please enter a valid @gmail.com address and a password of at least 6 characters.'
+      'Please enter a valid email address and a password of at least 6 characters.'
     );
   }
 
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password: rawPassword,
+    });
+
+    if (error) {
+      throw new Error(mapSupabaseAuthError(error, INVALID_LOGIN_MESSAGE));
+    }
+
+    return applySupabaseUserSession(data.user, { role: 'resident' });
+  }
+
+  // Fallback for offline/non-Supabase unit tests
   let residentAccounts = [];
   try {
     const raw = window.localStorage.getItem(RESIDENT_ACCOUNTS_KEY);
@@ -637,6 +1058,24 @@ export async function updateCurrentUserPhone(rawPhone) {
     throw new Error('Not signed in.');
   }
 
+  if (isSupabaseConfigured && supabase && current.userId) {
+    const { error } = await supabase
+      .from('profiles')
+      .update({ phone: parsed.formatted })
+      .eq('id', current.userId);
+    if (error) {
+      throw new Error(error.message || 'Could not update your phone number.');
+    }
+    try {
+      await supabase.auth.updateUser({ data: { phone: parsed.formatted } });
+    } catch {
+      // Profile table update succeeded
+    }
+    const updated = writeCachedSession({ ...current, phone: parsed.formatted });
+    emitAuthChange();
+    return updated;
+  }
+
   if (current.role === 'volunteer') {
     const accounts = readAccounts();
     const updatedAccounts = accounts.map((acc) => {
@@ -653,37 +1092,10 @@ export async function updateCurrentUserPhone(rawPhone) {
     const raw = window.localStorage.getItem(VOLUNTEER_SESSION_KEY);
     const parsedSession = raw ? JSON.parse(raw) : {};
     writeSession({ ...parsedSession, signedIn: true, phone: parsed.formatted });
+    const updated = writeCachedSession({ ...current, phone: parsed.formatted });
     emitAuthChange();
-    return { ...current, phone: parsed.formatted };
+    return updated;
   }
-
-  // Resident role: update stored resident account + resident session + active resident record
-  try {
-    const rawAccs = window.localStorage.getItem(RESIDENT_ACCOUNTS_KEY);
-    const accs = rawAccs ? JSON.parse(rawAccs) : [];
-    if (Array.isArray(accs) && current.email) {
-      const nextAccs = accs.map((a) =>
-        String(a.email || '').toLowerCase() === current.email.toLowerCase()
-          ? { ...a, phone: parsed.formatted, phoneDigits: parsed.digits }
-          : a
-      );
-      window.localStorage.setItem(RESIDENT_ACCOUNTS_KEY, JSON.stringify(nextAccs));
-    }
-  } catch {}
-
-  try {
-    const curId = JSON.parse(
-      window.localStorage.getItem('warmcheck_current_resident_id_v1') || 'null'
-    );
-    const rawRes = window.localStorage.getItem('warmcheck_residents_v1');
-    const resList = rawRes ? JSON.parse(rawRes) : [];
-    if (curId && Array.isArray(resList)) {
-      const nextList = resList.map((r) =>
-        r.id === curId ? { ...r, phone: parsed.formatted } : r
-      );
-      window.localStorage.setItem('warmcheck_residents_v1', JSON.stringify(nextList));
-    }
-  } catch {}
 
   return activateResidentSession({
     name: current.name,
@@ -693,22 +1105,36 @@ export async function updateCurrentUserPhone(rawPhone) {
 }
 
 export async function signOutResident() {
+  if (isSupabaseConfigured && supabase) {
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // Ignore
+    }
+  }
   try {
     window.localStorage.removeItem(RESIDENT_SESSION_KEY);
   } catch {
     // Ignore
   }
-  clearSelectedRole();
+  writeCachedSession(null);
   emitAuthChange();
   return { signedIn: false, email: '' };
 }
 
 export async function logoutAll() {
+  if (isSupabaseConfigured && supabase) {
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // Ignore
+    }
+  }
   writeSession(null);
   try {
     window.localStorage.removeItem(RESIDENT_SESSION_KEY);
   } catch {}
-  clearSelectedRole();
+  writeCachedSession(null);
   emitAuthChange();
-  return { signedIn: false, role: null, name: '', email: '', phone: '', isDemo: false };
+  return { ...EMPTY_SESSION };
 }

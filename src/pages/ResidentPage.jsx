@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -147,6 +147,7 @@ function ToggleRow({ id, label, hint, icon: Icon, checked, onChange }) {
 export default function ResidentPage({ location, theme }) {
   const [resident, setResident] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [isEditing, setIsEditing] = useState(false);
 
   const [name, setName] = useState('');
@@ -185,8 +186,10 @@ export default function ResidentPage({ location, theme }) {
 
   const isLight = theme === 'light';
 
-  useEffect(() => {
+  const loadCurrent = useCallback(() => {
     let active = true;
+    setLoading(true);
+    setLoadError('');
     getCurrentResident()
       .then((current) => {
         if (!active) return;
@@ -204,14 +207,18 @@ export default function ResidentPage({ location, theme }) {
         }
         setLoading(false);
       })
-      .catch(() => {
-        if (active) setLoading(false);
+      .catch((err) => {
+        if (active) {
+          setLoadError(err?.message || 'Could not load your resident check-in profile.');
+          setLoading(false);
+        }
       });
-
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => loadCurrent(), [loadCurrent]);
 
   // Live 1-minute re-evaluation so overdue status & timer update without page refresh
   useEffect(() => {
@@ -479,6 +486,27 @@ export default function ResidentPage({ location, theme }) {
     return (
       <div className="mx-auto w-full max-w-2xl rounded-2xl border border-edge bg-surface p-6 text-lg text-ink">
         Loading your resident check-in profile...
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div
+        role="alert"
+        className={`mx-auto w-full max-w-2xl rounded-2xl border-2 p-6 text-center space-y-4 ${
+          isLight ? 'border-red-700 bg-red-50 text-red-950' : 'border-red-400 bg-red-950/60 text-red-50'
+        }`}
+      >
+        <p className="text-xl font-extrabold">Unable to load your profile</p>
+        <p className="text-base">{loadError}</p>
+        <button
+          type="button"
+          onClick={loadCurrent}
+          className="wc-btn inline-flex min-h-[48px] items-center justify-center rounded-xl bg-amber-400 px-6 py-2.5 text-base font-extrabold text-slate-950 hover:bg-amber-300"
+        >
+          Try again
+        </button>
       </div>
     );
   }
@@ -1256,6 +1284,53 @@ export default function ResidentPage({ location, theme }) {
           </button>
         </form>
       </section>
+
+      {/* Check-in History */}
+      {Array.isArray(resident.checkIns) && resident.checkIns.length > 0 && (
+        <section
+          aria-labelledby="resident-history-heading"
+          className="wc-card-enter wc-surface-card rounded-2xl border-2 border-edge bg-surface p-5 shadow-porch sm:p-6 space-y-3"
+        >
+          <h2 id="resident-history-heading" className="font-display text-xl font-extrabold text-ink">
+            Recent check-ins
+          </h2>
+          <ul className="space-y-2">
+            {resident.checkIns.slice(0, 5).map((entry) => {
+              let summary = '';
+              if (entry.note && String(entry.note).trim().startsWith('{')) {
+                try {
+                  summary = JSON.parse(entry.note).summary || '';
+                } catch {
+                  summary = '';
+                }
+              } else {
+                summary = String(entry.note || '').trim();
+              }
+              return (
+                <li
+                  key={entry.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge-subtle bg-canvas px-4 py-3 text-sm"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <span className="font-extrabold capitalize text-ink">
+                      {String(entry.status || 'due').replace(/_/g, ' ')}
+                    </span>
+                    {summary && <p className="text-ink-muted">{summary}</p>}
+                  </div>
+                  <div className="text-right font-bold text-ink-muted">
+                    <div>{formatLocationDateTime(entry.created_at, activeTimezone)}</div>
+                    {entry.next_check_in && (
+                      <div className="text-xs">
+                        Next: {formatLocationDateTime(entry.next_check_in, activeTimezone)}
+                      </div>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {/* Help Options + Exact Location Dialog */}
       {helpDialogOpen && (

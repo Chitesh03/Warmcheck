@@ -13,7 +13,6 @@ export default function VolunteerPage({ location, theme }) {
     age: null,
     email: '',
     phone: '',
-    isDemo: false,
   });
 
   const cityLabel = location?.displayName || location?.shortName || 'your area';

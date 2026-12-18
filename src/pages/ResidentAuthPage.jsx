@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
   Compass,
   Eye,
@@ -17,10 +17,10 @@ import {
   UserPlus,
 } from 'lucide-react';
 import {
-  activateResidentSession,
   formatAndValidateUSPhone,
   formatUSPhoneInput,
   signInResident,
+  signUpResident,
   updateCurrentUserPhone,
 } from '../services/auth';
 import { registerResident } from '../services/data';
@@ -114,9 +114,20 @@ function ToggleRow({ id, label, hint, icon: Icon, checked, onChange }) {
 
 export default function ResidentAuthPage({ location, onSelectLocation, theme }) {
   const [searchParams] = useSearchParams();
-  const initialTab = searchParams.get('mode') === 'login' ? 'login' : 'signup';
-  const [tab, setTab] = useState(initialTab); // 'signup' | 'login'
+  const initialTab = searchParams.get('mode') === 'signup' ? 'signup' : 'login';
+  const [tab, setTab] = useState(initialTab); // 'login' | 'signup'
   const navigate = useNavigate();
+
+  function switchTab(nextTab) {
+    setTab(nextTab);
+    setLoginError('');
+    setSubmitError('');
+    setErrors({});
+    setLoginPassword('');
+    setSignupPassword('');
+    setShowPassword(false);
+    setShowSignupPassword(false);
+  }
 
   // Log in state
   const [loginEmail, setLoginEmail] = useState('');
@@ -130,6 +141,9 @@ export default function ResidentAuthPage({ location, onSelectLocation, theme }) 
 
   // Sign up Step 1 fields (exact existing resident fields & validation)
   const [name, setName] = useState('');
+  const [signupEmail, setSignupEmail] = useState('');
+  const [signupPassword, setSignupPassword] = useState('');
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [phone, setPhone] = useState('');
   const [neighbourhood, setNeighbourhood] = useState('');
   const [livesAlone, setLivesAlone] = useState(false);
@@ -167,7 +181,7 @@ export default function ResidentAuthPage({ location, onSelectLocation, theme }) 
         navigate('/resident', { replace: true });
       }
     } catch (err) {
-      setLoginError(err?.message || 'Gmail or password is incorrect.');
+      setLoginError(err?.message || 'Email or password is incorrect.');
     } finally {
       setLoggingIn(false);
     }
@@ -251,6 +265,15 @@ export default function ResidentAuthPage({ location, onSelectLocation, theme }) 
       nextErrors.name = 'Please enter your name.';
     }
 
+    const cleanEmail = signupEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      nextErrors.email = 'Please enter a valid email address.';
+    }
+
+    if (signupPassword.length < 6) {
+      nextErrors.password = 'Password must be at least 6 characters.';
+    }
+
     let formattedResidentPhone = '';
     if (!phone.trim()) {
       nextErrors.phone = 'Phone number is required';
@@ -298,6 +321,23 @@ export default function ResidentAuthPage({ location, onSelectLocation, theme }) 
 
     try {
       await onSelectLocation(selectedCity);
+      const cityDisplay = selectedCity.displayName || selectedCity.shortName || '';
+      await signUpResident({
+        fullName: name.trim(),
+        email: cleanEmail,
+        password: signupPassword,
+        phone: formattedResidentPhone,
+        city: cityDisplay,
+        area: neighbourhood.trim(),
+        livesAlone,
+        hasHeating,
+        usesMedicalEquipment,
+        emergencyContact: {
+          name: emergencyContactName.trim(),
+          relationship: emergencyContactRelationship.trim(),
+          phone: formattedEmergencyPhone,
+        },
+      });
       await registerResident({
         name: name.trim(),
         area: neighbourhood.trim(),
@@ -311,7 +351,7 @@ export default function ResidentAuthPage({ location, onSelectLocation, theme }) 
           phone: formattedEmergencyPhone,
         },
       });
-      await activateResidentSession({ name: name.trim(), phone: formattedResidentPhone });
+      setSignupPassword('');
       navigate('/resident', { replace: true });
     } catch (err) {
       setSubmitError(err?.message || 'Could not save your details. Please try again.');
@@ -323,49 +363,57 @@ export default function ResidentAuthPage({ location, onSelectLocation, theme }) 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-6">
       <section className="wc-card-enter wc-surface-card rounded-2xl border-2 border-edge bg-surface p-5 shadow-porch sm:p-8">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="inline-flex items-center gap-2 rounded-full border border-amber-500/60 bg-amber-500/15 px-3.5 py-1 text-sm font-bold text-accent-text">
-            <UserCheck className="h-4 w-4" aria-hidden="true" />
-            <span>Resident Access</span>
-          </span>
+        {/* Top Resident Welcome Banner — login view only */}
+        {tab === 'login' && (
+          <div
+            className={`mb-4 rounded-xl border-2 px-4 py-2 text-center text-sm sm:text-base font-medium leading-snug break-words ${
+              isLight
+                ? 'border-amber-600 bg-amber-50 text-amber-900'
+                : 'border-amber-400/80 bg-amber-500/15 text-amber-200'
+            }`}
+          >
+            Welcome back. Stay warm, stay connected.
+          </div>
+        )}
 
-          <div className="flex gap-2">
+        {tab === 'signup' && (
+          <div className="mb-4">
             <button
               type="button"
-              onClick={() => setTab('signup')}
-              aria-pressed={tab === 'signup'}
-              className={`wc-btn min-h-[44px] rounded-xl border-2 px-4 py-1.5 text-base font-extrabold ${
-                tab === 'signup'
-                  ? 'border-amber-500 bg-amber-400 text-slate-950'
-                  : 'border-edge bg-canvas text-ink hover:bg-surface-hover'
-              }`}
+              onClick={() => switchTab('login')}
+              className="wc-btn inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-edge bg-surface px-4 py-2 text-base font-bold text-ink hover:bg-surface-hover"
             >
-              Sign up
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('login')}
-              aria-pressed={tab === 'login'}
-              className={`wc-btn min-h-[44px] rounded-xl border-2 px-4 py-1.5 text-base font-extrabold ${
-                tab === 'login'
-                  ? 'border-amber-500 bg-amber-400 text-slate-950'
-                  : 'border-edge bg-canvas text-ink hover:bg-surface-hover'
-              }`}
-            >
-              Log in
+              <ArrowLeft className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
+              <span>Back to log in</span>
             </button>
           </div>
+        )}
+
+        <div className="space-y-2">
+          <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/60 bg-amber-500/15 px-3.5 py-1 text-sm font-bold text-accent-text">
+            <UserCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Resident Access</span>
+          </div>
+
+          <h1 className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
+            {needsPhoneStep
+              ? 'Add your phone number'
+              : tab === 'signup'
+                ? 'Resident registration'
+                : 'Resident log in'}
+          </h1>
+          <p className="text-base text-ink-muted">
+            {needsPhoneStep
+              ? 'Used only so volunteers can reach you in an emergency.'
+              : tab === 'signup'
+                ? 'Step 1: Enter your details. Step 2: Tell us where you are located.'
+                : 'Sign in with your email and password to open your resident dashboard.'}
+          </p>
         </div>
 
         {tab === 'login' ? (
           needsPhoneStep ? (
             <form onSubmit={handleSaveMissingPhone} noValidate className="mt-5 space-y-4">
-              <h1 className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
-                Add your phone number
-              </h1>
-              <p className="text-base text-ink-muted">
-                Used only so volunteers can reach you in an emergency.
-              </p>
               <div>
                 <label htmlFor="res-missing-phone" className="block text-base font-bold text-ink">
                   Phone number <span className={isLight ? 'text-red-700' : 'text-red-400'}>*</span>
@@ -398,105 +446,87 @@ export default function ResidentAuthPage({ location, onSelectLocation, theme }) 
               </button>
             </form>
           ) : (
-            <div className="mt-5 space-y-4">
-            <h1 className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
-              Resident log in
-            </h1>
-            <p className="text-base text-ink-muted">
-              Sign in with your Gmail and password to open your resident dashboard.
-            </p>
-
-            <div
-              role="note"
-              className={`flex items-start gap-3 rounded-xl border-2 p-3.5 text-sm font-bold ${
-                isLight
-                  ? 'border-amber-600 bg-surface text-ink'
-                  : 'border-amber-400/70 bg-amber-950/35 text-amber-100'
-              }`}
-            >
-              <AlertTriangle
-                className={`mt-0.5 h-5 w-5 shrink-0 ${isLight ? 'text-amber-700' : 'text-amber-300'}`}
-                aria-hidden="true"
-              />
-              <span>Demo only: don&apos;t use your real Gmail password.</span>
-            </div>
-
-            <form onSubmit={handleLoginSubmit} noValidate className="space-y-4">
-              <div>
-                <label htmlFor="res-auth-email" className="block text-base font-bold text-ink">
-                  Gmail
-                </label>
-                <input
-                  id="res-auth-email"
-                  type="email"
-                  autoComplete="email"
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  placeholder="yourname@gmail.com"
-                  className="mt-1.5 min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas px-4 py-2.5 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="res-auth-password" className="block text-base font-bold text-ink">
-                  Password
-                </label>
-                <div className="mt-1.5 flex items-stretch gap-2">
+            <>
+              <form onSubmit={handleLoginSubmit} noValidate className="mt-6 space-y-5">
+                <div>
+                  <label htmlFor="res-auth-email" className="block text-lg font-bold text-ink">
+                    Email
+                  </label>
                   <input
-                    id="res-auth-password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="At least 6 characters"
-                    className="min-h-[48px] min-w-0 flex-1 rounded-xl border-2 border-edge bg-canvas px-4 py-2.5 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
+                    id="res-auth-email"
+                    type="email"
+                    autoComplete="email"
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="yourname@example.com"
+                    className="mt-2 min-h-[52px] w-full rounded-xl border-2 border-edge bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((p) => !p)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="wc-btn inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border-2 border-edge bg-surface px-3.5 text-base font-bold text-ink hover:bg-surface-hover"
-                  >
-                    {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                    <span>{showPassword ? 'Hide' : 'Show'}</span>
-                  </button>
                 </div>
-              </div>
 
-              {loginError && (
-                <p
-                  role="alert"
-                  className={`rounded-xl border-2 p-3 text-base font-bold ${
-                    isLight
-                      ? 'border-red-700 bg-red-50 text-red-900'
-                      : 'border-red-400/70 bg-red-950/60 text-red-100'
-                  }`}
+                <div>
+                  <label htmlFor="res-auth-password" className="block text-lg font-bold text-ink">
+                    Password
+                  </label>
+                  <div className="mt-2 flex items-stretch gap-2">
+                    <input
+                      id="res-auth-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder="At least 6 characters"
+                      className="min-h-[52px] min-w-0 flex-1 rounded-xl border-2 border-edge bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((p) => !p)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="wc-btn inline-flex min-h-[52px] shrink-0 items-center justify-center gap-1.5 rounded-xl border-2 border-edge bg-surface px-3.5 py-2 text-base font-bold text-ink hover:bg-surface-hover"
+                    >
+                      {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                      <span>{showPassword ? 'Hide' : 'Show'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {loginError && (
+                  <p
+                    role="alert"
+                    className={`rounded-xl border-2 p-3 text-base font-bold ${
+                      isLight
+                        ? 'border-red-700 bg-red-50 text-red-900'
+                        : 'border-red-400/70 bg-red-950/60 text-red-100'
+                    }`}
+                  >
+                    {loginError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loggingIn}
+                  className="wc-btn flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl border-2 border-edge bg-surface px-6 py-3.5 text-lg font-extrabold text-ink hover:bg-surface-hover disabled:opacity-60"
                 >
-                  {loginError}
-                </p>
-              )}
+                  <LogIn className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
+                  <span>{loggingIn ? 'Logging in...' : 'Log in'}</span>
+                </button>
+              </form>
 
-              <button
-                type="submit"
-                disabled={loggingIn}
-                className="wc-btn flex min-h-[56px] w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-6 py-3 text-lg font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
-              >
-                <LogIn className="h-5 w-5" aria-hidden="true" />
-                <span>{loggingIn ? 'Logging in...' : 'Log in as resident'}</span>
-              </button>
-            </form>
-          </div>
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={() => switchTab('signup')}
+                  className="wc-btn flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl border-2 border-amber-500/80 bg-surface px-6 py-3.5 text-lg font-extrabold text-ink hover:bg-surface-hover"
+                >
+                  <UserPlus className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
+                  <span>Sign up as a resident</span>
+                </button>
+              </div>
+            </>
           )
         ) : (
-          <div className="mt-5">
-            <h1 className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
-              Resident registration
-            </h1>
-            <p className="mt-1 text-base text-ink-muted">
-              Step 1: Enter your details. Step 2: Tell us where you are located.
-            </p>
-
-            <form onSubmit={handleSignupSubmit} noValidate className="mt-6 space-y-5">
+          <div className="mt-6">
+            <form onSubmit={handleSignupSubmit} noValidate className="space-y-5">
               {/* Step 1: Resident details */}
               <div>
                 <label htmlFor="resident-name" className="block text-base font-bold text-ink">
@@ -518,6 +548,69 @@ export default function ResidentAuthPage({ location, onSelectLocation, theme }) 
                 {errors.name && (
                   <p role="alert" className={`mt-1.5 text-base font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}>
                     {errors.name}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="resident-signup-email" className="block text-base font-bold text-ink">
+                  Email <span className={isLight ? 'text-red-700' : 'text-red-400'}>*</span>
+                </label>
+                <input
+                  id="resident-signup-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={signupEmail}
+                  onChange={(e) => {
+                    setSignupEmail(e.target.value);
+                    if (errors.email) setErrors((prev) => ({ ...prev, email: '' }));
+                  }}
+                  placeholder="yourname@example.com"
+                  className={`mt-2 min-h-[48px] w-full rounded-xl border-2 bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted ${
+                    errors.email ? 'border-red-600' : 'border-edge focus:border-amber-500'
+                  }`}
+                />
+                {errors.email && (
+                  <p role="alert" className={`mt-1.5 text-base font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}>
+                    {errors.email}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="resident-signup-password" className="block text-base font-bold text-ink">
+                  Password <span className={isLight ? 'text-red-700' : 'text-red-400'}>*</span>
+                </label>
+                <div className="mt-2 flex items-stretch gap-2">
+                  <input
+                    id="resident-signup-password"
+                    type={showSignupPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    value={signupPassword}
+                    onChange={(e) => {
+                      setSignupPassword(e.target.value);
+                      if (errors.password) setErrors((prev) => ({ ...prev, password: '' }));
+                    }}
+                    placeholder="At least 6 characters"
+                    className={`min-h-[48px] min-w-0 flex-1 rounded-xl border-2 bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted ${
+                      errors.password ? 'border-red-600' : 'border-edge focus:border-amber-500'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSignupPassword((p) => !p)}
+                    aria-label={showSignupPassword ? 'Hide password' : 'Show password'}
+                    className="wc-btn inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border-2 border-edge bg-surface px-3.5 text-base font-bold text-ink hover:bg-surface-hover"
+                  >
+                    {showSignupPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                    <span>{showSignupPassword ? 'Hide' : 'Show'}</span>
+                  </button>
+                </div>
+                {errors.password && (
+                  <p role="alert" className={`mt-1.5 text-base font-bold ${isLight ? 'text-red-700' : 'text-red-300'}`}>
+                    {errors.password}
                   </p>
                 )}
               </div>

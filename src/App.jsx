@@ -13,6 +13,7 @@ import SheltersPage from './pages/SheltersPage';
 import {
   formatUSPhoneInput,
   getAuthSession,
+  initAuthSession,
   logoutAll,
   subscribeAuthChange,
   updateCurrentUserPhone,
@@ -160,7 +161,7 @@ function RequireRole({ allowedRole, session, onRedirect, children }) {
     return <RedirectWithToast to={dest} message={message} onNotify={onRedirect} />;
   }
 
-  if (!active.isDemo && !active.phone) {
+  if (!active.phone) {
     return <MissingPhoneGate />;
   }
 
@@ -188,6 +189,7 @@ function PublicAuthRoute({ ownRole, session, onRedirect, children }) {
 function AppShell() {
   const navigate = useNavigate();
   const [session, setSession] = useState(() => getAuthSession());
+  const [authReady, setAuthReady] = useState(false);
   const [location, setLocation] = useState(null);
   const [loadingLocation, setLoadingLocation] = useState(true);
   const [isChangingLocation, setIsChangingLocation] = useState(false);
@@ -214,7 +216,24 @@ function AppShell() {
     return () => window.clearTimeout(timer);
   }, [redirectToast]);
 
-  useEffect(() => subscribeAuthChange(setSession), []);
+  useEffect(() => {
+    const unsubscribe = subscribeAuthChange(setSession);
+    let active = true;
+    initAuthSession()
+      .then((nextSession) => {
+        if (active) {
+          setSession(nextSession);
+          setAuthReady(true);
+        }
+      })
+      .catch(() => {
+        if (active) setAuthReady(true);
+      });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   function applyFontClasses(mode) {
     document.documentElement.classList.toggle('larger-text', mode === 'large');
@@ -318,7 +337,7 @@ function AppShell() {
     navigate('/', { replace: true });
   }
 
-  if (loadingLocation) {
+  if (loadingLocation || !authReady) {
     return (
       <div className="min-h-screen bg-canvas porch-ambient text-ink flex items-center justify-center px-4">
         <p className="text-xl font-bold text-accent-text">Loading WarmCheck...</p>

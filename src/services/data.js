@@ -1,10 +1,11 @@
 import { resolveUSCityTimezone } from '../utils/formatTime.js';
+import { isSupabaseConfigured, supabase } from './supabase.js';
+import { getAuthSession, resolveDisplayName } from './auth.js';
 
 const STORAGE_KEYS = {
   LOCATION: 'warmcheck_location_v1',
   RESIDENTS: 'warmcheck_residents_v1',
   SHELTERS: 'warmcheck_shelters_v1',
-  DEMO_ANCHOR: 'warmcheck_demo_anchor_v1',
   CURRENT_RESIDENT_ID: 'warmcheck_current_resident_id_v1',
   LARGER_TEXT: 'warmcheck_larger_text_v1',
   FONT_SIZE_MODE: 'warmcheck_font_size_mode_v1',
@@ -41,6 +42,203 @@ function hoursFromNow(hours) {
   return new Date(Date.now() + hours * HOUR_MS).toISOString();
 }
 
+function hashSeed(str) {
+  const s = String(str || 'warmcheck');
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+function deterministicCoords(seed, centerLat = 41.8781, centerLng = -87.6298) {
+  const h = hashSeed(seed);
+  const angle = ((h % 360) * Math.PI) / 180;
+  const radius = 0.005 + ((h % 100) / 100) * 0.02;
+  return {
+    lat: Number((Number(centerLat) + radius * Math.sin(angle)).toFixed(5)),
+    lng: Number((Number(centerLng) + radius * Math.cos(angle)).toFixed(5)),
+  };
+}
+
+function parseCheckInNote(rawNote) {
+  const text = String(rawNote || '').trim();
+  if (!text) return { summary: '' };
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    } catch {
+      // Fallback to raw text summary
+    }
+  }
+  return { summary: text };
+}
+
+function serializeCheckInNote(payload) {
+  if (!payload || typeof payload !== 'object') {
+    return String(payload || '').trim();
+  }
+  return JSON.stringify(payload);
+}
+
+function buildResidentFromProfileAndCheckIns(
+  profile,
+  checkIns = [],
+  anchorLocation = null,
+  userMeta = {}
+) {
+  const ordered = [...checkIns].sort(
+    (a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)
+  );
+  const latest = ordered[0] || null;
+  const noteMeta = parseCheckInNote(latest?.note);
+  const cityLabel =
+    String(profile?.city || anchorLocation?.displayName || anchorLocation?.shortName || '').trim() ||
+    'Local Area';
+  const anchorLat = Number(anchorLocation?.lat ?? 41.8781);
+  const anchorLng = Number(anchorLocation?.lng ?? -87.6298);
+  const fallbackCoords = deterministicCoords(profile?.id || cityLabel, anchorLat, anchorLng);
+
+  const area =
+    String(noteMeta.area || userMeta.area || '').trim() ||
+    cityLabel.split(',')[0].trim() ||
+    'Downtown';
+
+  const helpRequest = noteMeta.helpRequest || null;
+  const lat =
+    typeof helpRequest?.lat === 'number'
+      ? helpRequest.lat
+      : typeof userMeta.lat === 'number'
+        ? userMeta.lat
+        : fallbackCoords.lat;
+  const lng =
+    typeof helpRequest?.lng === 'number'
+      ? helpRequest.lng
+      : typeof userMeta.lng === 'number'
+        ? userMeta.lng
+        : fallbackCoords.lng;
+
+  const status = latest?.status || 'due';
+  const residentObj = {
+    id: profile.id,
+    name: resolveDisplayName(profile?.name || userMeta.name, userMeta.email || ''),
+    area,
+    phone: String(profile?.phone || userMeta.phone || '').trim(),
+    city: cityLabel,
+    timezone: resolveUSCityTimezone({ displayName: cityLabel, timezone: anchorLocation?.timezone }),
+    lat,
+    lng,
+    livesAlone: noteMeta.livesAlone ?? Boolean(userMeta.livesAlone),
+    hasHeating:
+      noteMeta.hasHeating !== undefined
+        ? Boolean(noteMeta.hasHeating)
+        : userMeta.hasHeating !== undefined
+          ? Boolean(userMeta.hasHeating)
+          : true,
+    usesMedicalEquipment: noteMeta.usesMedicalEquipment ?? Boolean(userMeta.usesMedicalEquipment),
+    emergencyContact: noteMeta.emergencyContact || userMeta.emergencyContact || null,
+    status,
+    volunteerStatus:
+      noteMeta.volunteerStatus || (status === 'safe' && noteMeta.resolvedBy ? 'resolved' : 'none'),
+    assignedTo: noteMeta.assignedTo || '',
+    assignedAt: noteMeta.assignedAt || null,
+    contactedAt: noteMeta.contactedAt || null,
+    resolvedBy: noteMeta.resolvedBy || '',
+    resolvedAt: noteMeta.resolvedAt || null,
+    lastCheckInAt: latest?.created_at || null,
+    nextCheckInAt: latest ? latest.next_check_in ?? null : null,
+    helpRequest,
+    outageReport: noteMeta.outageReport || null,
+    lastDebrief: noteMeta.lastDebrief || null,
+    notes: String(noteMeta.summary || '').trim(),
+    checkIns: ordered,
+  };
+
+  return {
+    ...residentObj,
+    priority: calculatePriority(residentObj),
+    statusDisplay: getStatusDisplay(residentObj),
+  };
+}
+
+function parseCapacityFromDb(rawCapacity, rawStatus) {
+  const statusStr = String(rawStatus || 'open').toLowerCase();
+  const capStr = String(rawCapacity ?? '').trim();
+  const pairMatch = capStr.match(/(\d+)\s*(?:of|\/)\s*(\d+)/i);
+  if (pairMatch) {
+    const open = Number(pairMatch[1]);
+    const total = Math.max(1, Number(pairMatch[2]));
+    return {
+      openCots: statusStr === 'full' || statusStr === 'closed' || statusStr === 'offline' ? 0 : Math.min(total, open),
+      totalCots: total,
+    };
+  }
+  const singleMatch = capStr.match(/(\d+)/);
+  const total = singleMatch ? Math.max(1, Number(singleMatch[1])) : 30;
+  let open = total;
+  if (statusStr === 'full' || statusStr === 'closed' || statusStr === 'offline') {
+    open = 0;
+  } else if (statusStr === 'filling' || statusStr === 'limited') {
+    open = Math.max(1, Math.min(5, Math.ceil(total * 0.2)));
+  }
+  return { openCots: open, totalCots: total };
+}
+
+function mapDbShelterToUi(row, anchorLocation = null) {
+  const statusLower = String(row.status || 'open').toLowerCase();
+  const { openCots, totalCots } = parseCapacityFromDb(row.capacity, row.status);
+  const anchorLat = Number(anchorLocation?.lat ?? 41.8781);
+  const anchorLng = Number(anchorLocation?.lng ?? -87.6298);
+  const coords = deterministicCoords(`shelter-${row.id || row.name}`, anchorLat, anchorLng);
+  const cityStr = String(row.city || anchorLocation?.shortName || anchorLocation?.displayName || '').trim();
+  const addressStr = String(row.address || '').trim();
+  const areaGuess =
+    LOCAL_AREAS.find((a) => addressStr.toLowerCase().includes(a.toLowerCase())) ||
+    cityStr.split(',')[0].trim() ||
+    'Downtown';
+
+  const powerStatus =
+    statusLower === 'offline' || statusLower === 'power_offline'
+      ? 'offline'
+      : statusLower === 'grid'
+        ? 'grid'
+        : 'generator';
+
+  const amenities = ['Wheelchair accessible', 'Hot food & drinks', 'Charging stations'];
+  if (powerStatus === 'generator') {
+    amenities.unshift('Backup generator');
+  }
+
+  return normalizeShelter({
+    id: row.id,
+    name: String(row.name || 'Warming Shelter'),
+    area: areaGuess,
+    city: cityStr,
+    address: addressStr || cityStr,
+    lat: typeof row.lat === 'number' ? row.lat : coords.lat,
+    lng: typeof row.lng === 'number' ? row.lng : coords.lng,
+    hours: String(row.hours || 'Open 24 hours during Cold Alerts'),
+    openCots,
+    totalCots,
+    status: row.status || 'open',
+    capacity: row.capacity,
+    powerStatus,
+    sidewalkStatus: row.sidewalk_status || 'plowed',
+    staffNote:
+      row.staff_note ||
+      'Warm seating, blankets, and drinking water available during cold alerts.',
+    phone: String(row.phone || '').trim(),
+    amenities,
+    updatedAt: row.updated_at || new Date().toISOString(),
+    source: 'Supabase',
+    capacityKnown: true,
+  });
+}
+
 const NEIGHBORHOOD_OFFSETS = {
   Downtown: { dLat: 0.004, dLng: -0.003 },
   Northside: { dLat: 0.032, dLng: 0.008 },
@@ -57,10 +255,6 @@ const NEIGHBORHOOD_OFFSETS = {
 };
 
 export const LOCAL_AREAS = Object.keys(NEIGHBORHOOD_OFFSETS);
-
-function anchorKey(lat, lng) {
-  return `${Number(lat).toFixed(4)},${Number(lng).toFixed(4)}`;
-}
 
 function coordsForArea(centerLat, centerLng, areaName) {
   const offset = NEIGHBORHOOD_OFFSETS[areaName] || { dLat: 0, dLng: 0 };
@@ -79,342 +273,6 @@ function randomResidentCoords(centerLat, centerLng) {
   };
 }
 
-function createDemoResidents(centerLat, centerLng, cityLabel = 'Local Area', timezone = 'America/Chicago') {
-  const templates = [
-    {
-      id: 'res-demo-1',
-      name: 'Martha Kowalski',
-      area: 'West End',
-      livesAlone: true,
-      hasHeating: false,
-      usesMedicalEquipment: true,
-      status: 'needs_help',
-      volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-7.5),
-      nextCheckInAt: null,
-      helpRequest: {
-        choices: ['No heat', 'Medical problem'],
-        otherText: '',
-        address: '1842 W Maple St, Apt 2B',
-        locationPrecision: 'exact',
-        requestedAt: hoursFromNow(-1.2),
-      },
-      notes: 'Space heater tripped breaker; uses oxygen concentrator.',
-    },
-    {
-      id: 'res-demo-2',
-      name: 'Arthur Washington',
-      area: 'Southside',
-      livesAlone: true,
-      hasHeating: false,
-      usesMedicalEquipment: false,
-      status: 'missed',
-      volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-9),
-      nextCheckInAt: hoursFromNow(-3),
-      notes: 'Furnace shut off overnight; did not respond to morning check-in.',
-    },
-    {
-      id: 'res-demo-3',
-      name: 'Elena Morales',
-      area: 'Oakwood',
-      livesAlone: false,
-      hasHeating: true,
-      usesMedicalEquipment: true,
-      status: 'needs_help',
-      volunteerStatus: 'contacted',
-      contactedAt: hoursFromNow(-0.4),
-      lastCheckInAt: hoursFromNow(-2),
-      nextCheckInAt: null,
-      helpRequest: {
-        choices: ['Medical problem', 'Power outage'],
-        otherText: 'Needs backup battery check for CPAP machine.',
-        address: '2615 S Oakwood Ave',
-        locationPrecision: 'exact',
-        requestedAt: hoursFromNow(-2),
-      },
-      notes: 'Requested backup battery check for CPAP machine.',
-    },
-    {
-      id: 'res-demo-4',
-      name: 'Samuel Okafor',
-      area: 'Northside',
-      livesAlone: true,
-      hasHeating: true,
-      usesMedicalEquipment: true,
-      status: 'needs_help',
-      volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-0.9),
-      nextCheckInAt: null,
-      helpRequest: {
-        choices: ['Food or water'],
-        otherText: '',
-        address: '914 N Cedar Blvd, Unit 4',
-        locationPrecision: 'exact',
-        requestedAt: hoursFromNow(-0.9),
-      },
-      notes: 'Icy steps prevent walking to grocery store.',
-    },
-    {
-      id: 'res-demo-5',
-      name: 'Dorothy Chen',
-      area: 'Downtown',
-      livesAlone: true,
-      hasHeating: false,
-      usesMedicalEquipment: false,
-      status: 'needs_help',
-      volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-1.6),
-      nextCheckInAt: null,
-      helpRequest: {
-        choices: ['Transport to a shelter', 'No heat'],
-        otherText: '',
-        address: '405 E Main St, Apt 302',
-        locationPrecision: 'exact',
-        requestedAt: hoursFromNow(-1.6),
-      },
-      notes: 'Radiator cold on third floor; ready for shelter ride.',
-    },
-    {
-      id: 'res-demo-6',
-      name: 'Harold Jenkins',
-      area: 'Maple District',
-      livesAlone: true,
-      hasHeating: true,
-      usesMedicalEquipment: true,
-      status: 'needs_help',
-      volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-2.3),
-      nextCheckInAt: null,
-      helpRequest: {
-        choices: ['Medication'],
-        otherText: 'Needs blood pressure refill pickup.',
-        address: '730 Maple Ave',
-        locationPrecision: 'exact',
-        requestedAt: hoursFromNow(-2.3),
-      },
-      notes: 'Uses powered nebulizer; pharmacy pickup requested.',
-    },
-    {
-      id: 'res-demo-7',
-      name: 'Beatrice Nowak',
-      area: 'Riverfront',
-      livesAlone: true,
-      hasHeating: true,
-      usesMedicalEquipment: false,
-      status: 'needs_help',
-      volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-0.6),
-      nextCheckInAt: null,
-      helpRequest: {
-        choices: ['Something else'],
-        otherText: 'Basement pipe leak near water heater.',
-        address: '310 Riverfront Dr, Rear Unit',
-        locationPrecision: 'approximate',
-        requestedAt: hoursFromNow(-0.6),
-      },
-      notes: 'Reported frozen pipe thaw leak.',
-    },
-    {
-      id: 'res-demo-8',
-      name: 'Raymond Alvarez',
-      area: 'Hillcrest',
-      livesAlone: false,
-      hasHeating: false,
-      usesMedicalEquipment: false,
-      status: 'due',
-      volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-11.5),
-      nextCheckInAt: hoursFromNow(0.5),
-      notes: 'Staying with niece while boiler awaits repair.',
-    },
-    {
-      id: 'res-demo-9',
-      name: 'Clara Lindqvist',
-      area: 'Harbor View',
-      livesAlone: true,
-      hasHeating: true,
-      usesMedicalEquipment: false,
-      status: 'due',
-      volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-11.2),
-      nextCheckInAt: hoursFromNow(0.8),
-      notes: 'Check-in window closes soon.',
-    },
-    {
-      id: 'res-demo-10',
-      name: 'Walter Brooks',
-      area: 'Eastgate',
-      livesAlone: false,
-      hasHeating: true,
-      usesMedicalEquipment: true,
-      status: 'safe',
-      volunteerStatus: 'resolved',
-      resolvedBy: 'Jordan Taylor',
-      resolvedAt: hoursFromNow(-2),
-      lastCheckInAt: hoursFromNow(-2),
-      nextCheckInAt: hoursFromNow(10),
-      notes: 'Neighbor confirmed backup battery charged.',
-    },
-    {
-      id: 'res-demo-11',
-      name: 'Nadia Hassan',
-      area: 'Midtown',
-      livesAlone: true,
-      hasHeating: true,
-      usesMedicalEquipment: false,
-      status: 'safe',
-      volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-0.8),
-      nextCheckInAt: hoursFromNow(11.2),
-      notes: 'Checked in warm and comfortable.',
-    },
-    {
-      id: 'res-demo-12',
-      name: 'George Takahashi',
-      area: 'Parkview',
-      livesAlone: false,
-      hasHeating: true,
-      usesMedicalEquipment: false,
-      status: 'safe',
-      volunteerStatus: 'none',
-      lastCheckInAt: hoursFromNow(-2.5),
-      nextCheckInAt: hoursFromNow(9.5),
-      notes: 'Checked in with spouse.',
-    },
-  ];
-
-  return templates.map((item, idx) => {
-    const coords = coordsForArea(centerLat, centerLng, item.area);
-    const helpRequest = item.helpRequest
-      ? {
-          ...item.helpRequest,
-          lat: coords.lat,
-          lng: coords.lng,
-        }
-      : null;
-
-    return {
-      ...item,
-      phone: `(312) 555-01${String(idx + 1).padStart(2, '0')}`,
-      city: cityLabel,
-      timezone,
-      lat: coords.lat,
-      lng: coords.lng,
-      helpRequest,
-      isDemo: true,
-    };
-  });
-}
-
-function createDemoShelters(centerLat, centerLng, locationLabel = 'Local Area') {
-  const shelterTemplates = [
-    {
-      id: 'shelter-demo-1',
-      name: 'Central Warming Center',
-      area: 'Downtown',
-      street: '240 Main St',
-      dLat: 0.006,
-      dLng: 0.005,
-      hours: 'Open 24 hours during Cold Alerts',
-      openCots: 42,
-      totalCots: 60,
-      powerStatus: 'generator',
-      sidewalkStatus: 'plowed',
-      staffNote: 'Hot soup, warm tea, and medical charging stations open on ground floor.',
-      phone: '(555) 014-1200',
-      amenities: ['Backup generator', 'Wheelchair accessible', 'Hot soup & tea', 'Medical charging'],
-    },
-    {
-      id: 'shelter-demo-2',
-      name: 'Hillcrest Community Refuge',
-      area: 'Hillcrest',
-      street: '1120 Oak Ave',
-      dLat: 0.024,
-      dLng: -0.021,
-      hours: 'Open 24 hours during Cold Alerts',
-      openCots: 18,
-      totalCots: 35,
-      powerStatus: 'generator',
-      sidewalkStatus: 'plowed',
-      staffNote: 'Extra winter coats and blankets available; pets welcome in quiet annex.',
-      phone: '(555) 018-4410',
-      amenities: ['Backup generator', 'Wheelchair accessible', 'Blankets & warm coats', 'Pet-friendly area'],
-    },
-    {
-      id: 'shelter-demo-3',
-      name: 'Northside Lakeview Haven',
-      area: 'Northside',
-      street: '890 Cedar Blvd',
-      dLat: 0.031,
-      dLng: 0.015,
-      hours: '6:00 PM – 10:00 AM & Cold Snap Days',
-      openCots: 24,
-      totalCots: 45,
-      powerStatus: 'grid',
-      sidewalkStatus: 'unplowed',
-      staffNote: 'Quiet senior seating room with nurse check-ins and oxygen outlet access.',
-      phone: '(555) 016-2890',
-      amenities: ['Wheelchair accessible', 'Hot meals', 'Medical charging', 'Quiet senior room'],
-    },
-    {
-      id: 'shelter-demo-4',
-      name: 'Southside Hearth Center',
-      area: 'Southside',
-      street: '610 Elm St',
-      dLat: -0.029,
-      dLng: -0.011,
-      hours: 'Open 24 hours during Cold Alerts',
-      openCots: 29,
-      totalCots: 50,
-      powerStatus: 'generator',
-      sidewalkStatus: 'plowed',
-      staffNote: 'Hot breakfast and dinner served; volunteer shuttle loops every 45 min.',
-      phone: '(555) 019-9300',
-      amenities: ['Backup generator', 'Hot breakfast & dinner', 'Medical charging', 'Volunteer shuttle'],
-    },
-    {
-      id: 'shelter-demo-5',
-      name: 'Oakwood Senior Warm Hall',
-      area: 'Oakwood',
-      street: '415 Maple Terrace',
-      dLat: -0.019,
-      dLng: -0.025,
-      hours: 'Open 7:00 AM – 11:00 PM & Overnight Alerts',
-      openCots: 4,
-      totalCots: 20,
-      powerStatus: 'grid',
-      sidewalkStatus: 'icy',
-      ageHours: -24 * 8,
-      staffNote: 'Step-free entrance; almost full tonight — call ahead or check Central Warming.',
-      phone: '(555) 017-6620',
-      amenities: ['Wheelchair accessible', 'Quiet senior room', 'Hot soup & tea', 'Blankets & warm coats'],
-    },
-  ];
-
-  const defaultUpdatedAt = hoursFromNow(-0.2);
-
-  return shelterTemplates.map((item) => ({
-    id: item.id,
-    name: item.name,
-    area: item.area,
-    address: `${item.street}, ${locationLabel}`,
-    lat: Number((centerLat + item.dLat).toFixed(5)),
-    lng: Number((centerLng + item.dLng).toFixed(5)),
-    hours: item.hours,
-    openCots: item.openCots,
-    totalCots: item.totalCots,
-    capacityText: `${item.openCots} of ${item.totalCots} cots available`,
-    powerStatus: item.powerStatus,
-    sidewalkStatus: item.sidewalkStatus || 'plowed',
-    staffNote: item.staffNote,
-    updatedAt: typeof item.ageHours === 'number' ? hoursFromNow(item.ageHours) : defaultUpdatedAt,
-    phone: item.phone,
-    amenities: item.amenities,
-    isDemo: true,
-  }));
-}
-
 function readStorage(key) {
   try {
     const raw = window.localStorage.getItem(key);
@@ -430,7 +288,6 @@ function writeStorage(key, value) {
 
 function clearLocationStorage() {
   window.localStorage.removeItem(STORAGE_KEYS.LOCATION);
-  window.localStorage.removeItem(STORAGE_KEYS.DEMO_ANCHOR);
   window.localStorage.removeItem(STORAGE_KEYS.RESIDENTS);
   window.localStorage.removeItem(STORAGE_KEYS.SHELTERS);
   window.localStorage.removeItem(STORAGE_KEYS.CURRENT_RESIDENT_ID);
@@ -474,60 +331,13 @@ function getActiveAnchor() {
   return saved;
 }
 
-function seedDemoForLocation(location) {
-  const key = anchorKey(location.lat, location.lng);
-  const label = location.shortName || location.displayName || 'Your location';
-  const fullCityLabel = location.displayName || label;
-  const tz = resolveUSCityTimezone(location);
-  const freshResidents = createDemoResidents(location.lat, location.lng, fullCityLabel, tz);
-  const freshShelters = createDemoShelters(location.lat, location.lng, label);
-
-  const existingResidents = readStorage(STORAGE_KEYS.RESIDENTS);
-  const userResidents = Array.isArray(existingResidents)
-    ? existingResidents
-        .filter((r) => !r.isDemo)
-        .map((r) => {
-          const coords = randomResidentCoords(location.lat, location.lng);
-          return {
-            ...r,
-            lat: coords.lat,
-            lng: coords.lng,
-            city: fullCityLabel,
-            timezone: tz,
-          };
-        })
-    : [];
-
-  const mergedResidents = [...userResidents, ...freshResidents];
-  writeStorage(STORAGE_KEYS.RESIDENTS, mergedResidents);
-  writeStorage(STORAGE_KEYS.SHELTERS, freshShelters);
-  writeStorage(STORAGE_KEYS.DEMO_ANCHOR, key);
-
-  return { residents: mergedResidents, shelters: freshShelters };
-}
-
 function ensureInitialized() {
-  const activeLoc = getActiveAnchor();
-  if (!activeLoc) {
-    return { residents: [], shelters: [] };
-  }
-
-  const expectedKey = anchorKey(activeLoc.lat, activeLoc.lng);
-  const storedAnchor = readStorage(STORAGE_KEYS.DEMO_ANCHOR);
-  let residents = readStorage(STORAGE_KEYS.RESIDENTS);
-  let shelters = readStorage(STORAGE_KEYS.SHELTERS);
-
-  if (
-    storedAnchor !== expectedKey ||
-    !Array.isArray(residents) ||
-    residents.length === 0 ||
-    !Array.isArray(shelters) ||
-    shelters.length === 0
-  ) {
-    return seedDemoForLocation(activeLoc);
-  }
-
-  return { residents, shelters };
+  const residents = readStorage(STORAGE_KEYS.RESIDENTS);
+  const shelters = readStorage(STORAGE_KEYS.SHELTERS);
+  return {
+    residents: Array.isArray(residents) ? residents : [],
+    shelters: Array.isArray(shelters) ? shelters : [],
+  };
 }
 
 export async function getSavedLocation() {
@@ -571,15 +381,7 @@ export async function saveLocation(location) {
     savedAt: new Date().toISOString(),
   };
 
-  const previous = getActiveAnchor();
-  const changedCoords =
-    !previous || anchorKey(previous.lat, previous.lng) !== anchorKey(normalized.lat, normalized.lng);
-
   writeStorage(STORAGE_KEYS.LOCATION, normalized);
-
-  if (changedCoords) {
-    seedDemoForLocation(normalized);
-  }
 
   return normalized;
 }
@@ -634,8 +436,107 @@ export function getStatusDisplay(resident, nowMs = Date.now()) {
 
 export async function getResidents() {
   assertRoleDataAccess('volunteer', 'Viewing the community resident list');
-  const { residents } = ensureInitialized();
+  const session = getAuthSession();
+  const activeLoc = getActiveAnchor();
   const nowMs = Date.now();
+
+  if (isSupabaseConfigured && supabase) {
+    let profileRows = [];
+    let checkInRows = [];
+
+    const { data: joinedRows, error: joinError } = await supabase
+      .from('check_ins')
+      .select(
+        'id, resident_id, status, note, created_at, next_check_in, profiles(id, name, role, phone, city)'
+      )
+      .order('created_at', { ascending: false });
+
+    const { data: residentProfiles, error: profilesError } = await supabase
+      .from('profiles')
+      .select('id, name, role, phone, city')
+      .eq('role', 'resident');
+
+    if (profilesError && joinError) {
+      throw new Error(
+        profilesError.message || joinError.message || 'Could not load residents from Supabase.'
+      );
+    }
+
+    if (Array.isArray(residentProfiles)) {
+      profileRows = residentProfiles;
+    }
+
+    if (!joinError && Array.isArray(joinedRows)) {
+      checkInRows = joinedRows;
+      // Include any profile found only via join if profiles query was limited by RLS
+      const knownIds = new Set(profileRows.map((p) => p.id));
+      for (const row of joinedRows) {
+        const joinedProfile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+        if (joinedProfile?.id && !knownIds.has(joinedProfile.id)) {
+          knownIds.add(joinedProfile.id);
+          profileRows.push(joinedProfile);
+        }
+      }
+    } else {
+      const { data: rawCheckIns, error: rawErr } = await supabase
+        .from('check_ins')
+        .select('id, resident_id, status, note, created_at, next_check_in')
+        .order('created_at', { ascending: false });
+      if (rawErr) {
+        throw new Error(rawErr.message || 'Could not load check-ins from Supabase.');
+      }
+      checkInRows = Array.isArray(rawCheckIns) ? rawCheckIns : [];
+    }
+
+    const checkInsByResident = new Map();
+    for (const row of checkInRows) {
+      if (!row?.resident_id) continue;
+      if (!checkInsByResident.has(row.resident_id)) {
+        checkInsByResident.set(row.resident_id, []);
+      }
+      checkInsByResident.get(row.resident_id).push(row);
+    }
+
+    // Ensure any check-in whose resident_id wasn't in residentProfiles still displays gracefully
+    const profileMap = new Map(profileRows.map((p) => [p.id, p]));
+    for (const [resId, list] of checkInsByResident.entries()) {
+      if (!profileMap.has(resId)) {
+        const joined = Array.isArray(list[0]?.profiles)
+          ? list[0].profiles[0]
+          : list[0]?.profiles;
+        profileMap.set(
+          resId,
+          joined || {
+            id: resId,
+            name: 'Resident',
+            role: 'resident',
+            phone: '',
+            city: activeLoc?.displayName || '',
+          }
+        );
+      }
+    }
+
+    return Array.from(profileMap.values()).map((prof) => {
+      const built = buildResidentFromProfileAndCheckIns(
+        prof,
+        checkInsByResident.get(prof.id) || [],
+        activeLoc
+      );
+      const statusDisplay = getStatusDisplay(built, nowMs);
+      const inEmergency =
+        built.status === 'needs_help' ||
+        built.status === 'missed' ||
+        statusDisplay.key === 'overdue';
+      return {
+        ...built,
+        phone: inEmergency ? built.phone || '' : '',
+        statusDisplay,
+      };
+    });
+  }
+
+  const { residents } = ensureInitialized();
   return residents.map((resident) => {
     const statusDisplay = getStatusDisplay(resident, nowMs);
     const inEmergency =
@@ -657,6 +558,56 @@ export async function getResidentById(id) {
 }
 
 export async function getCurrentResident() {
+  const session = getAuthSession();
+  const activeLoc = getActiveAnchor();
+
+  if (isSupabaseConfigured && supabase) {
+    const {
+      data: { user },
+      error: userError,
+    } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return null;
+    }
+
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('id, name, role, phone, city')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (profileError) {
+      throw new Error(profileError.message || 'Could not load your resident profile.');
+    }
+
+    const { data: checkIns, error: checkInsError } = await supabase
+      .from('check_ins')
+      .select('id, resident_id, status, note, created_at, next_check_in')
+      .eq('resident_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(20);
+
+    if (checkInsError) {
+      throw new Error(checkInsError.message || 'Could not load your check-ins.');
+    }
+
+    const effectiveProfile = profile || {
+      id: user.id,
+      name: user.user_metadata?.name || session.name,
+      role: 'resident',
+      phone: user.user_metadata?.phone || session.phone,
+      city: user.user_metadata?.city || activeLoc?.displayName || '',
+    };
+
+    return buildResidentFromProfileAndCheckIns(
+      effectiveProfile,
+      Array.isArray(checkIns) ? checkIns : [],
+      activeLoc,
+      { ...(user.user_metadata || {}), email: user.email || '' }
+    );
+  }
+
   ensureInitialized();
   const id = readStorage(STORAGE_KEYS.CURRENT_RESIDENT_ID);
   if (!id) return null;
@@ -680,6 +631,81 @@ export async function registerResident(profile) {
   const trimmedArea = String(profile.area || profile.neighbourhood || '').trim();
   if (!trimmedName || !trimmedArea) {
     throw new Error('Name and neighbourhood are required.');
+  }
+
+  const session = getAuthSession();
+  if (isSupabaseConfigured && supabase) {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      throw new Error('Please sign in first to save your resident profile.');
+    }
+
+    const cityLabel = String(
+      activeLoc.displayName || activeLoc.shortName || session.city || ''
+    ).trim();
+    const phoneStr = String(profile.phone || session.phone || '').trim();
+    const coords = deterministicCoords(user.id, activeLoc.lat, activeLoc.lng);
+
+    const { error: upsertErr } = await supabase.from('profiles').upsert(
+      {
+        id: user.id,
+        name: trimmedName,
+        role: 'resident',
+        phone: phoneStr,
+        city: cityLabel,
+      },
+      { onConflict: 'id' }
+    );
+    if (upsertErr) {
+      throw new Error(upsertErr.message || 'Could not update resident profile.');
+    }
+
+    try {
+      await supabase.auth.updateUser({
+        data: {
+          name: trimmedName,
+          phone: phoneStr,
+          city: cityLabel,
+          area: trimmedArea,
+          livesAlone: Boolean(profile.livesAlone),
+          hasHeating: Boolean(profile.hasHeating),
+          usesMedicalEquipment: Boolean(profile.usesMedicalEquipment),
+          emergencyContact: profile.emergencyContact || null,
+          lat: coords.lat,
+          lng: coords.lng,
+        },
+      });
+    } catch {
+      // Metadata sync is optional
+    }
+
+    const { data: existingCheckIns } = await supabase
+      .from('check_ins')
+      .select('id, resident_id, status, note, created_at, next_check_in')
+      .eq('resident_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(1);
+
+    if (!existingCheckIns || existingCheckIns.length === 0) {
+      await supabase.from('check_ins').insert({
+        resident_id: user.id,
+        status: 'due',
+        note: serializeCheckInNote({
+          area: trimmedArea,
+          livesAlone: Boolean(profile.livesAlone),
+          hasHeating: Boolean(profile.hasHeating),
+          usesMedicalEquipment: Boolean(profile.usesMedicalEquipment),
+          emergencyContact: profile.emergencyContact || null,
+          summary: 'Registered via WarmCheck Resident page.',
+        }),
+        next_check_in: new Date().toISOString(),
+      });
+    }
+
+    return getCurrentResident();
   }
 
   const { residents } = ensureInitialized();
@@ -731,7 +757,6 @@ export async function registerResident(profile) {
       lastCheckInAt: null,
       nextCheckInAt: nowIso,
       notes: 'Registered via WarmCheck Resident page.',
-      isDemo: false,
     };
     residents.unshift(savedResident);
   }
@@ -747,6 +772,87 @@ export async function registerResident(profile) {
 
 export async function submitCheckIn(residentId, type, helpDetails = null) {
   assertRoleDataAccess('resident', 'Submitting resident check-in');
+  const session = getAuthSession();
+
+  if (isSupabaseConfigured && supabase) {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    const targetId = user?.id || residentId;
+    if (!targetId) {
+      throw new Error('Resident record not found.');
+    }
+
+    const current = await getCurrentResident();
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const isHelp = type === 'needs_help';
+    const nextCheckIn = isHelp
+      ? null
+      : new Date(now.getTime() + CHECKIN_INTERVAL_HOURS * HOUR_MS).toISOString();
+    const nextStatus = isHelp ? 'needs_help' : 'safe';
+
+    const hasExactCoords =
+      isHelp &&
+      helpDetails?.exactLocation &&
+      typeof helpDetails.exactLocation.lat === 'number' &&
+      typeof helpDetails.exactLocation.lng === 'number';
+
+    const helpLat = hasExactCoords
+      ? Number(helpDetails.exactLocation.lat)
+      : current?.lat ?? null;
+    const helpLng = hasExactCoords
+      ? Number(helpDetails.exactLocation.lng)
+      : current?.lng ?? null;
+
+    const helpRequest = isHelp
+      ? {
+          choices: Array.isArray(helpDetails?.choices) ? helpDetails.choices : [],
+          otherText: String(helpDetails?.otherText || '').trim(),
+          address: String(helpDetails?.address || '').trim(),
+          lat: helpLat,
+          lng: helpLng,
+          locationPrecision: hasExactCoords ? 'exact' : 'approximate',
+          requestedAt: nowIso,
+        }
+      : null;
+
+    const summary = isHelp
+      ? [
+          ...(helpRequest?.choices || []),
+          helpRequest?.otherText,
+          helpRequest?.address,
+        ]
+          .filter(Boolean)
+          .join(' · ') || 'Help requested'
+      : 'Checked in OK';
+
+    const notePayload = serializeCheckInNote({
+      summary,
+      area: current?.area || '',
+      livesAlone: Boolean(current?.livesAlone),
+      hasHeating: current ? Boolean(current.hasHeating) : true,
+      usesMedicalEquipment: Boolean(current?.usesMedicalEquipment),
+      emergencyContact: current?.emergencyContact || null,
+      helpRequest,
+      outageReport: isHelp ? current?.outageReport || null : null,
+      volunteerStatus: isHelp ? 'none' : current?.volunteerStatus || 'none',
+    });
+
+    const { error } = await supabase.from('check_ins').insert({
+      resident_id: targetId,
+      status: nextStatus,
+      note: notePayload,
+      next_check_in: nextCheckIn,
+    });
+
+    if (error) {
+      throw new Error(error.message || 'Could not save check-in to Supabase.');
+    }
+
+    return getCurrentResident();
+  }
+
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
@@ -806,16 +912,67 @@ export async function submitCheckIn(residentId, type, helpDetails = null) {
 
 export async function submitOutageReport(residentId, { issueType, details = '' }) {
   assertRoleDataAccess('resident', 'Submitting utility outage reports');
+  const session = getAuthSession();
+  const nowIso = new Date().toISOString();
+  const trimmedDetails = String(details || '').trim().slice(0, 280);
+  const mappedChoice = String(issueType || '').toLowerCase().includes('power')
+    ? 'Power outage'
+    : 'No heat';
+
+  if (isSupabaseConfigured && supabase) {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    const targetId = user?.id || residentId;
+    const current = await getCurrentResident();
+    const outageReport = {
+      id: `outage-${Date.now()}`,
+      issueType: String(issueType || 'No heat / furnace'),
+      details: trimmedDetails,
+      stage: 'received',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const helpRequest = current?.helpRequest || {
+      choices: [mappedChoice],
+      otherText: trimmedDetails,
+      address: '',
+      lat: current?.lat ?? null,
+      lng: current?.lng ?? null,
+      locationPrecision: 'approximate',
+      requestedAt: nowIso,
+    };
+    const notePayload = serializeCheckInNote({
+      summary: `${outageReport.issueType}${trimmedDetails ? `: ${trimmedDetails}` : ''}`,
+      area: current?.area || '',
+      livesAlone: Boolean(current?.livesAlone),
+      hasHeating: current ? Boolean(current.hasHeating) : true,
+      usesMedicalEquipment: Boolean(current?.usesMedicalEquipment),
+      emergencyContact: current?.emergencyContact || null,
+      outageReport,
+      helpRequest,
+      volunteerStatus: 'none',
+    });
+
+    const { error } = await supabase.from('check_ins').insert({
+      resident_id: targetId,
+      status: 'needs_help',
+      note: notePayload,
+      next_check_in: null,
+    });
+    if (error) {
+      throw new Error(error.message || 'Could not submit outage report.');
+    }
+    return getCurrentResident();
+  }
+
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
     throw new Error('Resident record not found.');
   }
 
-  const nowIso = new Date().toISOString();
-  const trimmedDetails = String(details || '').trim().slice(0, 280);
   const existing = residents[index];
-
   const outageReport = {
     id: `outage-${Date.now()}`,
     issueType: String(issueType || 'No heat / furnace'),
@@ -824,10 +981,6 @@ export async function submitOutageReport(residentId, { issueType, details = '' }
     createdAt: nowIso,
     updatedAt: nowIso,
   };
-
-  const mappedChoice = issueType.toLowerCase().includes('power')
-    ? 'Power outage'
-    : 'No heat';
 
   const updated = {
     ...existing,
@@ -856,8 +1009,83 @@ export async function submitOutageReport(residentId, { issueType, details = '' }
   };
 }
 
+async function fetchLatestResidentRecordForVolunteer(residentId) {
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('id, name, role, phone, city')
+    .eq('id', residentId)
+    .maybeSingle();
+
+  const { data: rows, error } = await supabase
+    .from('check_ins')
+    .select('id, resident_id, status, note, created_at, next_check_in')
+    .eq('resident_id', residentId)
+    .order('created_at', { ascending: false })
+    .limit(5);
+
+  if (error) {
+    throw new Error(error.message || 'Could not load resident check-in.');
+  }
+
+  const latest = Array.isArray(rows) ? rows[0] : null;
+  const noteMeta = parseCheckInNote(latest?.note);
+  return {
+    profile: profile || { id: residentId, name: 'Resident', role: 'resident', phone: '', city: '' },
+    latest,
+    rows: Array.isArray(rows) ? rows : [],
+    noteMeta,
+  };
+}
+
 export async function claimCaseForVolunteer(residentId, volunteerName = 'Guest') {
   assertRoleDataAccess('volunteer', 'Claiming volunteer cases');
+  const session = getAuthSession();
+  const nowIso = new Date().toISOString();
+  const cleanVolunteer = String(volunteerName || 'Guest').trim() || 'Guest';
+
+  if (isSupabaseConfigured && supabase) {
+    const { profile, latest, noteMeta } = await fetchLatestResidentRecordForVolunteer(residentId);
+    const nextMeta = {
+      ...noteMeta,
+      volunteerStatus: noteMeta.volunteerStatus === 'contacted' ? 'contacted' : 'assigned',
+      assignedTo: cleanVolunteer,
+      assignedAt: nowIso,
+      outageReport: noteMeta.outageReport
+        ? {
+            ...noteMeta.outageReport,
+            stage: noteMeta.outageReport.stage === 'received' ? 'assigned' : noteMeta.outageReport.stage,
+            updatedAt: nowIso,
+          }
+        : noteMeta.outageReport || null,
+    };
+
+    if (latest?.id) {
+      const { data: updatedRows, error: updErr } = await supabase
+        .from('check_ins')
+        .update({ note: serializeCheckInNote(nextMeta) })
+        .eq('id', latest.id)
+        .select('id, resident_id, status, note, created_at, next_check_in');
+      if (!updErr && Array.isArray(updatedRows) && updatedRows.length > 0) {
+        return buildResidentFromProfileAndCheckIns(profile, updatedRows, getActiveAnchor());
+      }
+    }
+
+    const { data: inserted, error: insErr } = await supabase
+      .from('check_ins')
+      .insert({
+        resident_id: residentId,
+        status: latest?.status || 'needs_help',
+        note: serializeCheckInNote(nextMeta),
+        next_check_in: latest?.next_check_in ?? null,
+      })
+      .select('id, resident_id, status, note, created_at, next_check_in')
+      .single();
+    if (insErr) {
+      throw new Error(insErr.message || 'Could not claim resident case.');
+    }
+    return buildResidentFromProfileAndCheckIns(profile, [inserted], getActiveAnchor());
+  }
+
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
@@ -865,11 +1093,10 @@ export async function claimCaseForVolunteer(residentId, volunteerName = 'Guest')
   }
 
   const prev = residents[index];
-  const nowIso = new Date().toISOString();
   const updated = {
     ...prev,
     volunteerStatus: prev.volunteerStatus === 'contacted' ? 'contacted' : 'assigned',
-    assignedTo: String(volunteerName || 'Guest').trim() || 'Guest',
+    assignedTo: cleanVolunteer,
     assignedAt: nowIso,
     outageReport: prev.outageReport
       ? {
@@ -891,6 +1118,47 @@ export async function claimCaseForVolunteer(residentId, volunteerName = 'Guest')
 
 export async function markCaseContacted(residentId) {
   assertRoleDataAccess('volunteer', 'Updating case contacted status');
+  const session = getAuthSession();
+  const nowIso = new Date().toISOString();
+
+  if (isSupabaseConfigured && supabase) {
+    const { profile, latest, noteMeta } = await fetchLatestResidentRecordForVolunteer(residentId);
+    const nextMeta = {
+      ...noteMeta,
+      volunteerStatus: 'contacted',
+      contactedAt: nowIso,
+      outageReport: noteMeta.outageReport
+        ? { ...noteMeta.outageReport, stage: 'contacted', updatedAt: nowIso }
+        : noteMeta.outageReport || null,
+    };
+
+    if (latest?.id) {
+      const { data: updatedRows, error: updErr } = await supabase
+        .from('check_ins')
+        .update({ note: serializeCheckInNote(nextMeta) })
+        .eq('id', latest.id)
+        .select('id, resident_id, status, note, created_at, next_check_in');
+      if (!updErr && Array.isArray(updatedRows) && updatedRows.length > 0) {
+        return buildResidentFromProfileAndCheckIns(profile, updatedRows, getActiveAnchor());
+      }
+    }
+
+    const { data: inserted, error: insErr } = await supabase
+      .from('check_ins')
+      .insert({
+        resident_id: residentId,
+        status: latest?.status || 'needs_help',
+        note: serializeCheckInNote(nextMeta),
+        next_check_in: latest?.next_check_in ?? null,
+      })
+      .select('id, resident_id, status, note, created_at, next_check_in')
+      .single();
+    if (insErr) {
+      throw new Error(insErr.message || 'Could not mark case contacted.');
+    }
+    return buildResidentFromProfileAndCheckIns(profile, [inserted], getActiveAnchor());
+  }
+
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
@@ -898,7 +1166,6 @@ export async function markCaseContacted(residentId) {
   }
 
   const prev = residents[index];
-  const nowIso = new Date().toISOString();
   const updated = {
     ...prev,
     volunteerStatus: 'contacted',
@@ -919,25 +1186,59 @@ export async function markCaseContacted(residentId) {
 
 export async function markCaseResolved(residentId, resolvedByName = 'Guest') {
   assertRoleDataAccess('volunteer', 'Resolving volunteer cases');
+  const session = getAuthSession();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const nextCheckInIso = new Date(now.getTime() + CHECKIN_INTERVAL_HOURS * HOUR_MS).toISOString();
+  const cleanResolver = String(resolvedByName || 'Guest').trim() || 'Guest';
+
+  if (isSupabaseConfigured && supabase) {
+    const { profile, noteMeta } = await fetchLatestResidentRecordForVolunteer(residentId);
+    const nextMeta = {
+      ...noteMeta,
+      summary: `Resolved by ${cleanResolver}`,
+      volunteerStatus: 'resolved',
+      resolvedBy: cleanResolver,
+      resolvedAt: nowIso,
+      helpRequest: null,
+      outageReport: noteMeta.outageReport
+        ? { ...noteMeta.outageReport, stage: 'resolved', updatedAt: nowIso }
+        : noteMeta.outageReport || null,
+    };
+
+    const { data: inserted, error: insErr } = await supabase
+      .from('check_ins')
+      .insert({
+        resident_id: residentId,
+        status: 'safe',
+        note: serializeCheckInNote(nextMeta),
+        next_check_in: nextCheckInIso,
+      })
+      .select('id, resident_id, status, note, created_at, next_check_in')
+      .single();
+
+    if (insErr) {
+      throw new Error(insErr.message || 'Could not mark case resolved.');
+    }
+    return buildResidentFromProfileAndCheckIns(profile, [inserted], getActiveAnchor());
+  }
+
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) {
     throw new Error('Resident record not found.');
   }
 
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const nextCheckIn = new Date(now.getTime() + CHECKIN_INTERVAL_HOURS * HOUR_MS);
   const prev = residents[index];
 
   const updated = {
     ...prev,
     status: 'safe',
     volunteerStatus: 'resolved',
-    resolvedBy: String(resolvedByName || 'Guest').trim() || 'Guest',
+    resolvedBy: cleanResolver,
     resolvedAt: nowIso,
     lastCheckInAt: nowIso,
-    nextCheckInAt: nextCheckIn.toISOString(),
+    nextCheckInAt: nextCheckInIso,
     helpRequest: null,
     outageReport: prev.outageReport
       ? { ...prev.outageReport, stage: 'resolved', updatedAt: nowIso }
@@ -954,17 +1255,36 @@ export async function markCaseResolved(residentId, resolvedByName = 'Guest') {
 }
 
 export async function saveEmergencyDebrief(residentId, { reachedInTime, note = '' }) {
+  const session = getAuthSession();
+  const debrief = {
+    reachedInTime: Boolean(reachedInTime),
+    note: String(note || '').trim().slice(0, 280),
+    submittedAt: new Date().toISOString(),
+  };
+
+  if (isSupabaseConfigured && supabase) {
+    const current = await getCurrentResident();
+    if (!current) throw new Error('Resident record not found.');
+    const latest = current.checkIns?.[0] || null;
+    const prevMeta = parseCheckInNote(latest?.note);
+    const nextMeta = { ...prevMeta, lastDebrief: debrief };
+
+    if (latest?.id) {
+      await supabase
+        .from('check_ins')
+        .update({ note: serializeCheckInNote(nextMeta) })
+        .eq('id', latest.id);
+    }
+    return getCurrentResident();
+  }
+
   const { residents } = ensureInitialized();
   const index = residents.findIndex((r) => r.id === residentId);
   if (index === -1) throw new Error('Resident record not found.');
 
   const updated = {
     ...residents[index],
-    lastDebrief: {
-      reachedInTime: Boolean(reachedInTime),
-      note: String(note || '').trim().slice(0, 280),
-      submittedAt: new Date().toISOString(),
-    },
+    lastDebrief: debrief,
   };
   residents[index] = updated;
   writeStorage(STORAGE_KEYS.RESIDENTS, residents);
@@ -972,57 +1292,6 @@ export async function saveEmergencyDebrief(residentId, { reachedInTime, note = '
     ...updated,
     priority: calculatePriority(updated),
     statusDisplay: getStatusDisplay(updated),
-  };
-}
-
-export async function simulateMissedCheckIn() {
-  assertRoleDataAccess('volunteer', 'Simulating missed check-ins');
-  const { residents } = ensureInitialized();
-  if (residents.length === 0) {
-    throw new Error('Please choose a location first.');
-  }
-
-  const candidateIndex = residents.findIndex(
-    (r) => r.status === 'due' || r.status === 'safe'
-  );
-
-  const targetIndex = candidateIndex >= 0 ? candidateIndex : 0;
-  const target = residents[targetIndex];
-  const updated = {
-    ...target,
-    status: 'missed',
-    volunteerStatus: 'none',
-    nextCheckInAt: hoursFromNow(-1.5),
-  };
-
-  residents[targetIndex] = updated;
-  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
-
-  return {
-    affectedResident: {
-      ...updated,
-      priority: calculatePriority(updated),
-      statusDisplay: getStatusDisplay(updated),
-    },
-    residents: await getResidents(),
-  };
-}
-
-export async function resetDemoData() {
-  const activeLoc = getActiveAnchor();
-  if (!activeLoc) {
-    return { residents: [], shelters: [] };
-  }
-
-  window.localStorage.removeItem(STORAGE_KEYS.CURRENT_RESIDENT_ID);
-  window.localStorage.removeItem(STORAGE_KEYS.RESIDENTS);
-  window.localStorage.removeItem(STORAGE_KEYS.SHELTERS);
-  window.localStorage.removeItem(STORAGE_KEYS.SHELTER_HOLDS);
-  const { shelters } = seedDemoForLocation(activeLoc);
-
-  return {
-    residents: await getResidents(),
-    shelters: shelters.map(normalizeShelter),
   };
 }
 
@@ -1085,12 +1354,92 @@ export function calculateDistanceMiles(lat1, lng1, lat2, lng2) {
   return Math.round(R * c * 10) / 10;
 }
 
-export async function getShelters() {
+export async function getShelters(options = {}) {
+  const activeLoc = getActiveAnchor();
+  const cityFilter = String(options?.city || '').trim();
+  const cityToken = cityFilter.split(',')[0].trim();
+
+  if (isSupabaseConfigured && supabase) {
+    let query = supabase
+      .from('shelters')
+      .select('id, name, address, city, hours, capacity, status, phone')
+      .order('name', { ascending: true });
+
+    if (cityToken) {
+      query = query.or(
+        `city.ilike.%${cityToken}%,address.ilike.%${cityToken}%`
+      );
+    }
+
+    const { data, error } = await query;
+
+    if (error) {
+      throw new Error(error.message || 'Could not load shelters from Supabase.');
+    }
+
+    return (Array.isArray(data) ? data : []).map((row) =>
+      mapDbShelterToUi(row, activeLoc)
+    );
+  }
+
   const { shelters } = ensureInitialized();
-  return shelters.map(normalizeShelter);
+  const normalized = shelters.map(normalizeShelter);
+  if (!cityToken) return normalized;
+  const lower = cityToken.toLowerCase();
+  return normalized.filter(
+    (s) =>
+      String(s.city || '').toLowerCase().includes(lower) ||
+      String(s.address || '').toLowerCase().includes(lower)
+  );
 }
 
 export async function updateShelterStatus(shelterId, updates) {
+  const activeLoc = getActiveAnchor();
+  if (isSupabaseConfigured && supabase) {
+    const currentList = await getShelters();
+    const prev = currentList.find((s) => s.id === shelterId);
+    if (!prev) {
+      throw new Error('Shelter not found.');
+    }
+
+    const nextTotal =
+      typeof updates.totalCots === 'number'
+        ? Math.max(1, updates.totalCots)
+        : prev.totalCots;
+    const nextOpen =
+      typeof updates.openCots === 'number'
+        ? Math.max(0, Math.min(nextTotal, updates.openCots))
+        : Math.min(nextTotal, prev.openCots);
+    const nextPower = updates.powerStatus || prev.powerStatus;
+
+    const dbStatus =
+      nextPower === 'offline' ? 'offline' : nextOpen === 0 ? 'full' : 'open';
+
+    const { data, error } = await supabase
+      .from('shelters')
+      .update({
+        status: dbStatus,
+        capacity: `${nextOpen} of ${nextTotal}`,
+      })
+      .eq('id', shelterId)
+      .select('id, name, address, city, hours, capacity, status, phone')
+      .single();
+
+    if (error) {
+      throw new Error(error.message || 'Could not update shelter in Supabase.');
+    }
+
+    const mapped = mapDbShelterToUi(data, activeLoc);
+    return normalizeShelter({
+      ...mapped,
+      ...updates,
+      totalCots: nextTotal,
+      openCots: nextOpen,
+      powerStatus: nextPower,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
   const { shelters } = ensureInitialized();
   const normalizedList = shelters.map(normalizeShelter);
   const index = normalizedList.findIndex((s) => s.id === shelterId);
@@ -1155,13 +1504,39 @@ export async function addShelter(input) {
     throw new Error('Shelter name is required.');
   }
 
-  const { shelters } = ensureInitialized();
-  const normalizedList = shelters.map(normalizeShelter);
-  const coords = coordsForArea(activeLoc.lat, activeLoc.lng, area);
   const cityLabel = activeLoc.shortName || activeLoc.displayName || 'Local Area';
   const totalCots = Math.max(1, Number(input.totalCots) || 25);
   const openCots = Math.max(0, Math.min(totalCots, Number(input.openCots ?? totalCots)));
   const powerStatus = input.powerStatus || 'generator';
+  const address = `${street || `${Math.floor(100 + Math.random() * 800)} Community Way`}, ${cityLabel}`;
+  const hours = String(input.hours || 'Open 24 hours during Cold Alerts').trim();
+  const phone = String(input.phone || '(555) 015-2020').trim();
+
+  if (isSupabaseConfigured && supabase) {
+    const dbStatus = powerStatus === 'offline' ? 'offline' : openCots === 0 ? 'full' : 'open';
+    const { data, error } = await supabase
+      .from('shelters')
+      .insert({
+        name,
+        address,
+        city: activeLoc.displayName || cityLabel,
+        hours,
+        capacity: `${openCots} of ${totalCots}`,
+        status: dbStatus,
+        phone,
+      })
+      .select('id, name, address, city, hours, capacity, status, phone')
+      .single();
+
+    if (error) {
+      throw new Error(error.message || 'Could not add shelter to Supabase.');
+    }
+    return mapDbShelterToUi(data, activeLoc);
+  }
+
+  const { shelters } = ensureInitialized();
+  const normalizedList = shelters.map(normalizeShelter);
+  const coords = coordsForArea(activeLoc.lat, activeLoc.lng, area);
   const baseAmenities = Array.isArray(input.amenities) ? input.amenities : [];
   const amenities =
     powerStatus === 'generator' && !baseAmenities.includes('Backup generator')
@@ -1172,10 +1547,10 @@ export async function addShelter(input) {
     id: `shelter-user-${Date.now()}`,
     name,
     area,
-    address: `${street || `${Math.floor(100 + Math.random() * 800)} Community Way`}, ${cityLabel}`,
+    address,
     lat: Number((coords.lat + (Math.random() * 0.006 - 0.003)).toFixed(5)),
     lng: Number((coords.lng + (Math.random() * 0.006 - 0.003)).toFixed(5)),
-    hours: String(input.hours || 'Open 24 hours during Cold Alerts').trim(),
+    hours,
     openCots,
     totalCots,
     powerStatus,
@@ -1183,10 +1558,9 @@ export async function addShelter(input) {
     staffNote:
       String(input.staffNote || '').trim() ||
       'Warm seating, hot drinks, and device charging available.',
-    phone: String(input.phone || '(555) 015-2020').trim(),
+    phone,
     amenities,
     updatedAt: new Date().toISOString(),
-    isDemo: false,
   });
 
   const nextList = [created, ...normalizedList];
@@ -1200,12 +1574,10 @@ export async function getShelterHolds() {
 }
 
 export async function reserveShelterCot(shelterId, residentName = 'Guest Resident') {
-  const { shelters } = ensureInitialized();
-  const normalizedList = shelters.map(normalizeShelter);
-  const index = normalizedList.findIndex((s) => s.id === shelterId);
-  if (index === -1) throw new Error('Shelter not found.');
+  const shelters = await getShelters();
+  const target = shelters.find((s) => s.id === shelterId);
+  if (!target) throw new Error('Shelter not found.');
 
-  const target = normalizedList[index];
   if (target.powerStatus === 'offline' || target.openCots <= 0) {
     throw new Error('No open cots are available at this shelter right now.');
   }
@@ -1260,6 +1632,19 @@ export async function requestShelterRide(shelter, residentOverride = null) {
   const activeLoc = getActiveAnchor();
   if (!activeLoc) {
     throw new Error('Please choose a location first.');
+  }
+
+  const session = getAuthSession();
+  if (isSupabaseConfigured && supabase) {
+    const existing = await getCurrentResident();
+    if (!existing) {
+      throw new Error('Please sign in as a resident to request a ride.');
+    }
+    const updated = await submitCheckIn(existing.id, 'needs_help', {
+      choices: ['Transport to a shelter'],
+      otherText: `Ride requested to ${shelter.name} (${shelter.address}).`,
+    });
+    return { resident: updated, createdNew: false };
   }
 
   const { residents } = ensureInitialized();

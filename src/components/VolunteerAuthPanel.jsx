@@ -1,18 +1,15 @@
 import { useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   Eye,
   EyeOff,
   LogIn,
   ShieldAlert,
-  Sparkles,
   UserPlus,
 } from 'lucide-react';
 import {
   formatAndValidateUSPhone,
   formatUSPhoneInput,
-  signInDemoVolunteer,
   signInVolunteer,
   signUpVolunteer,
   updateCurrentUserPhone,
@@ -65,28 +62,14 @@ export default function VolunteerAuthPanel({
     setShowSignupConfirm(false);
   }
 
-  async function handleDemoSignIn() {
-    setFieldErrors({});
-    setFormError('');
-    setSubmitting(true);
-    try {
-      const nextSession = await signInDemoVolunteer();
-      onAuthenticated?.(nextSession);
-    } catch {
-      setFormError('Could not start demo session. Please try again.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
   async function handleLoginSubmit(event) {
     event.preventDefault();
     setFieldErrors({});
     setFormError('');
 
     const cleanEmail = loginEmail.trim().toLowerCase();
-    if (!/^[^\s@]+@gmail\.com$/i.test(cleanEmail) || !loginPassword) {
-      setFormError('Gmail or password is incorrect.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || !loginPassword) {
+      setFormError('Email or password is incorrect.');
       return;
     }
 
@@ -103,7 +86,7 @@ export default function VolunteerAuthPanel({
         onAuthenticated?.(nextSession);
       }
     } catch (err) {
-      setFormError(err?.message || 'Gmail or password is incorrect.');
+      setFormError(err?.message || 'Email or password is incorrect.');
     } finally {
       setSubmitting(false);
     }
@@ -143,8 +126,8 @@ export default function VolunteerAuthPanel({
       }
     }
 
-    if (!/^[^\s@]+@gmail\.com$/i.test(cleanEmail)) {
-      nextErrors.email = 'Please enter a valid @gmail.com address.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      nextErrors.email = 'Please enter a valid email address.';
     }
 
     try {
@@ -215,16 +198,18 @@ export default function VolunteerAuthPanel({
       aria-labelledby="volunteer-auth-heading"
       className="wc-card-enter wc-surface-card rounded-2xl border-2 border-edge bg-surface p-5 shadow-porch sm:p-8"
     >
-      {/* Top Volunteer Welcome Banner */}
-      <div
-        className={`mb-5 rounded-xl border-2 px-4 py-3 text-center text-base font-extrabold tracking-wide ${
-          isLight
-            ? 'border-amber-600 bg-amber-50 text-slate-950'
-            : 'border-amber-400/80 bg-amber-500/15 text-amber-200'
-        }`}
-      >
-        WELCOME VOLUNTEER SIGN IN AND HELP PEOPLE
-      </div>
+      {/* Top Volunteer Welcome Banner — login view only */}
+      {mode === 'login' && (
+        <div
+          className={`mb-4 rounded-xl border-2 px-4 py-2 text-center text-sm sm:text-base font-medium leading-snug break-words ${
+            isLight
+              ? 'border-amber-600 bg-amber-50 text-amber-900'
+              : 'border-amber-400/80 bg-amber-500/15 text-amber-200'
+          }`}
+        >
+          Welcome back, volunteer. Thanks for helping.
+        </div>
+      )}
 
       {mode === 'signup' && (
         <div className="mb-4">
@@ -256,22 +241,6 @@ export default function VolunteerAuthPanel({
             ? `Create a local volunteer account for ${cityLabel}.`
             : `Log in to follow up on check-ins and help requests around ${cityLabel}.`}
         </p>
-      </div>
-
-      {/* Demo notice */}
-      <div
-        role="note"
-        className={`mt-5 flex items-start gap-3 rounded-xl border-2 p-4 text-base font-bold ${
-          isLight
-            ? 'border-amber-600 bg-surface text-ink'
-            : 'border-amber-400/70 bg-amber-950/35 text-amber-100'
-        }`}
-      >
-        <AlertTriangle
-          className={`mt-0.5 h-5 w-5 shrink-0 ${isLight ? 'text-amber-700' : 'text-amber-300'}`}
-          aria-hidden="true"
-        />
-        <span>Demo only: don&apos;t use your real Gmail password.</span>
       </div>
 
       {pendingSession ? (
@@ -315,31 +284,10 @@ export default function VolunteerAuthPanel({
         </form>
       ) : mode === 'login' ? (
         <>
-          {/* One-tap demo volunteer button */}
-          <div className="mt-5">
-            <button
-              type="button"
-              onClick={handleDemoSignIn}
-              disabled={submitting}
-              className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl bg-amber-400 px-5 py-3.5 text-lg font-extrabold text-slate-950 shadow-porch hover:bg-amber-300 disabled:opacity-60"
-            >
-              <Sparkles className="h-6 w-6 shrink-0" aria-hidden="true" />
-              <span>Try demo volunteer</span>
-            </button>
-          </div>
-
-          <div className="my-6 flex items-center gap-3">
-            <div className="h-px flex-1 bg-edge-subtle" />
-            <span className="text-sm font-bold uppercase tracking-wider text-ink-muted">
-              Or log in
-            </span>
-            <div className="h-px flex-1 bg-edge-subtle" />
-          </div>
-
-          <form onSubmit={handleLoginSubmit} noValidate className="space-y-5">
+          <form onSubmit={handleLoginSubmit} noValidate className="mt-6 space-y-5">
             <div>
               <label htmlFor="vol-login-gmail" className="block text-lg font-bold text-ink">
-                Gmail
+                Email
               </label>
               <input
                 id="vol-login-gmail"
@@ -350,7 +298,7 @@ export default function VolunteerAuthPanel({
                   setLoginEmail(e.target.value);
                   if (formError) setFormError('');
                 }}
-                placeholder="yourname@gmail.com"
+                placeholder="yourname@example.com"
                 className="mt-2 min-h-[52px] w-full rounded-xl border-2 border-edge bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
               />
             </div>
