@@ -35,12 +35,6 @@
       "short_name": "Shelters",
       "url": "/shelters",
       "description": "Locate nearby open warming centres"
-    },
-    {
-      "name": "Readiness Checklist",
-      "short_name": "Prepare",
-      "url": "/prepare",
-      "description": "View your offline readiness checklist"
     }
   ]
 }

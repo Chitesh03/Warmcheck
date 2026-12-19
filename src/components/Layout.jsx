@@ -24,7 +24,6 @@ function getNavLinks(session, lang) {
   if (session?.signedIn && session.role === 'resident') {
     return [
       { to: '/', label: t(lang, 'navHome'), end: true },
-      { to: '/prepare', label: t(lang, 'navPrepare') },
       { to: '/resident', label: t(lang, 'navResident'), end: true },
       { to: '/shelters', label: t(lang, 'navShelters') },
       { to: '/impact', label: t(lang, 'navImpact') },
@@ -33,7 +32,6 @@ function getNavLinks(session, lang) {
   if (session?.signedIn && session.role === 'volunteer') {
     return [
       { to: '/', label: t(lang, 'navHome'), end: true },
-      { to: '/prepare', label: t(lang, 'navPrepare') },
       { to: '/volunteer', label: t(lang, 'navVolunteer'), end: true },
       { to: '/shelters', label: t(lang, 'navShelters') },
       { to: '/admin', label: t(lang, 'navAdmin') },
@@ -42,7 +40,6 @@ function getNavLinks(session, lang) {
   if (session?.signedIn && session.role === 'admin') {
     return [
       { to: '/', label: t(lang, 'navHome'), end: true },
-      { to: '/prepare', label: t(lang, 'navPrepare') },
       { to: '/admin', label: t(lang, 'navAdmin') },
       { to: '/shelters', label: t(lang, 'navShelters') },
       { to: '/impact', label: t(lang, 'navImpact') },
@@ -50,7 +47,6 @@ function getNavLinks(session, lang) {
   }
   return [
     { to: '/', label: t(lang, 'navHome'), end: true },
-    { to: '/prepare', label: t(lang, 'navPrepare') },
     { to: '/resident/start', label: t(lang, 'navResidentStart') },
     { to: '/volunteer/start', label: t(lang, 'navVolunteerStart') },
     { to: '/impact', label: t(lang, 'navImpact') },

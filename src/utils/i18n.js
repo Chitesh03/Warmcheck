@@ -10,7 +10,6 @@ export const TRANSLATIONS = {
     // Brand & Nav
     brandSubtitle: 'Cold-Snap & Wildfire Check-In Across the USA',
     navHome: 'Home',
-    navPrepare: 'Prepare',
     navResident: 'My Dashboard',
     navVolunteer: 'Volunteer Dashboard',
     navShelters: 'Shelters',
@@ -117,14 +116,8 @@ export const TRANSLATIONS = {
     shelterMapTitle: 'Shelter Map',
     shelterFallbackNotice: 'Showing verified reference warming centres while live OpenStreetMap servers are slow or unavailable. Call ahead to confirm hours.',
 
-    // Prepare Page
-    prepareTitle: 'Personal Readiness Checklist',
-    prepareSubtitle:
-      'Review and tick off winter storm and wildfire safety essentials saved offline on this device.',
-    yourChecklist: 'Your Personal Readiness Checklist',
-    resetTicks: 'Reset ticks',
+    // Impact
     print: 'Print',
-    readyOf: 'ready',
     impactSlide: 'Impact Slide',
 
     // Resident Page
@@ -206,7 +199,6 @@ export const TRANSLATIONS = {
     cityAdminTitle: 'Emergency Operations Center',
     enterAdminView: 'Enter City Admin View',
     winterMode: 'Winter Mode',
-    personalChecklist: 'Personal checklist',
     activeStreak: 'Active Streak',
     badgesEarned: 'Badges Earned',
     resolvedHomes: 'Resolved Homes',
@@ -216,7 +208,6 @@ export const TRANSLATIONS = {
   es: {
     brandSubtitle: 'Control de bienestar invernal e incendios en EE. UU.',
     navHome: 'Inicio',
-    navPrepare: 'Preparar',
     navResident: 'Mi panel',
     navVolunteer: 'Voluntariado',
     navShelters: 'Refugios',
@@ -320,13 +311,7 @@ export const TRANSLATIONS = {
     shelterMapTitle: 'Mapa de Refugios',
     shelterFallbackNotice: 'Mostrando refugios de referencia mientras OpenStreetMap responde lentamente. Llame antes para confirmar horario.',
 
-    prepareTitle: 'Lista Personal de Preparación',
-    prepareSubtitle:
-      'Revise y marque los artículos esenciales para tormentas e incendios guardados sin conexión.',
-    yourChecklist: 'Su Lista Personal de Preparación',
-    resetTicks: 'Reiniciar marcas',
     print: 'Imprimir',
-    readyOf: 'listos',
     impactSlide: 'Diapositiva',
 
     imOk: 'Estoy bien',
@@ -406,7 +391,6 @@ export const TRANSLATIONS = {
     cityAdminTitle: 'Centro de Operaciones',
     enterAdminView: 'Entrar a Admin Ciudad',
     winterMode: 'Modo Invierno',
-    personalChecklist: 'Lista personal',
     activeStreak: 'Racha activa',
     badgesEarned: 'Insignias',
     resolvedHomes: 'Casos resueltos',
@@ -416,7 +400,6 @@ export const TRANSLATIONS = {
   zh: {
     brandSubtitle: '全美寒潮与山火社区平安签到',
     navHome: '首页',
-    navPrepare: '准备',
     navResident: '我的面板',
     navVolunteer: '志愿者面板',
     navShelters: '避难所',
@@ -518,12 +501,7 @@ export const TRANSLATIONS = {
     shelterMapTitle: '避难所地图',
     shelterFallbackNotice: '实时地图服务繁忙，当前显示参考取暖中心，前往前请先致电确认开放时间。',
 
-    prepareTitle: '个人防灾清单',
-    prepareSubtitle: '查看并勾选寒潮与山火防灾必备事项，自动离线保存。',
-    yourChecklist: '您的个人防灾清单',
-    resetTicks: '重置勾选',
     print: '打印',
-    readyOf: '已完成',
     impactSlide: '路演幻灯片',
 
     imOk: '我很安全',
@@ -603,7 +581,6 @@ export const TRANSLATIONS = {
     cityAdminTitle: '城市应急指挥中心',
     enterAdminView: '进入城市管理视图',
     winterMode: '冬季模式',
-    personalChecklist: '个人清单',
     activeStreak: '连续天数',
     badgesEarned: '已获徽章',
     resolvedHomes: '已解决家庭',
@@ -613,7 +590,6 @@ export const TRANSLATIONS = {
   hi: {
     brandSubtitle: 'पूरे अमेरिका में ठंड और आग से सुरक्षा चेक-इन',
     navHome: 'होम',
-    navPrepare: 'तैयारी',
     navResident: 'मेरा डैशबोर्ड',
     navVolunteer: 'स्वयंसेवक डैशबोर्ड',
     navShelters: 'आश्रय',
@@ -717,12 +693,7 @@ export const TRANSLATIONS = {
     shelterMapTitle: 'आश्रय मानचित्र',
     shelterFallbackNotice: 'लाइव OpenStreetMap धीमा होने पर संदर्भ गर्म आश्रय दिखाए जा रहे हैं। जाने से पहले समय पुष्टि करें।',
 
-    prepareTitle: 'व्यक्तिगत तैयारी चेकलिस्ट',
-    prepareSubtitle: 'ठंड और आग आपातकाल की आवश्यक तैयारियाँ देखें और ऑफ़लाइन टिक करें।',
-    yourChecklist: 'आपकी व्यक्तिगत तैयारी चेकलिस्ट',
-    resetTicks: 'टिक रीसेट करें',
     print: 'प्रिंट',
-    readyOf: 'तैयार',
     impactSlide: 'प्रभाव स्लाइड',
 
     imOk: 'मैं ठीक हूँ',
@@ -802,7 +773,6 @@ export const TRANSLATIONS = {
     cityAdminTitle: 'आपातकालीन संचालन केंद्र',
     enterAdminView: 'सिटी एडमिन व्यू खोलें',
     winterMode: 'विंटर मोड',
-    personalChecklist: 'व्यक्तिगत चेकलिस्ट',
     activeStreak: 'सक्रिय स्ट्रीक',
     badgesEarned: 'मिले बैज',
     resolvedHomes: 'हल किए घर',

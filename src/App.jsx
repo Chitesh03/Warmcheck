@@ -10,7 +10,6 @@ import ResidentAuthPage from './pages/ResidentAuthPage';
 import VolunteerPage from './pages/VolunteerPage';
 import VolunteerAuthPage from './pages/VolunteerAuthPage';
 import SheltersPage from './pages/SheltersPage';
-import PreparePage from './pages/PreparePage';
 import ImpactPage from './pages/ImpactPage';
 import AdminPage from './pages/AdminPage';
 import { normalizeLang } from './utils/i18n';
@@ -397,11 +396,6 @@ function AppShell() {
               <VolunteerPage location={effectiveLocation} theme={theme} lang={lang} />
             </RequireRole>
           }
-        />
-
-        <Route
-          path="/prepare"
-          element={<PreparePage location={effectiveLocation} theme={theme} lang={lang} />}
         />
 
         <Route

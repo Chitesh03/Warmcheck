@@ -1,5 +1,4 @@
 const KEYS = {
-  CHECKLIST: 'warmcheck_readiness_checklist_v1',
   RESOURCES: 'warmcheck_resource_requests_v1',
   OFFLINE_QUEUE: 'warmcheck_offline_queue_v1',
   EMERGENCY_MODE: 'warmcheck_emergency_mode_v1',
@@ -26,44 +25,6 @@ function writeJson(key, value) {
   } catch {
     // Ignore storage quota errors
   }
-}
-
-// ---------- Personal Readiness Checklist ----------
-
-export const READINESS_CHECKLIST_ITEMS = [
-  { id: 'water', category: 'Essentials', label: 'Store 3 gallons of drinking water per person (3-day supply)', priority: 'high' },
-  { id: 'food', category: 'Essentials', label: 'Stock 3 days of non-perishable food + manual can opener', priority: 'high' },
-  { id: 'flashlight', category: 'Power & Light', label: 'Keep flashlight, lanterns, and extra batteries accessible', priority: 'high' },
-  { id: 'phone_bank', category: 'Power & Light', label: 'Fully charge phones and portable battery bank before alerts', priority: 'high' },
-  { id: 'buddies', category: 'Community', label: 'Save 2 neighbor buddies in your WarmCheck profile', priority: 'high' },
-  { id: 'sms_code', category: 'Community', label: 'Practice SMS check-in replies ("OK" / "HELP") in case data drops', priority: 'medium' },
-  { id: 'blankets', category: 'Warmth', label: 'Keep thermal blankets, sleeping bags, and warm layers in one room', priority: 'high' },
-  { id: 'drafts', category: 'Warmth', label: 'Seal window drafts with towels/weatherstripping and pick one interior room', priority: 'medium' },
-  { id: 'co_alarm', category: 'Safety', label: 'Test battery-backed carbon monoxide (CO) and smoke detectors', priority: 'high' },
-  { id: 'heater_clearance', category: 'Safety', label: 'Keep space heaters 3 ft from curtains/bedding; never use a stove for heat', priority: 'high' },
-  { id: 'oxygen_backup', category: 'Medical', label: 'Keep backup oxygen tanks or battery pack charged; flag "Oxygen machine" in WarmCheck', priority: 'critical' },
-  { id: 'meds_7day', category: 'Medical', label: 'Set aside a 7-day supply of critical medications + printed dosage list', priority: 'critical' },
-  { id: 'pet_go_bag', category: 'Pets', label: 'Pack 3 days of pet food, water bowl, leash, carrier, and vaccination card', priority: 'high' },
-  { id: 'shelter_plan', category: 'Evacuation', label: 'Pin the nearest accessible warming centre & confirm volunteer ride contact', priority: 'high' },
-  { id: 'pipes', category: 'Home', label: 'Know where your main water shutoff is; drip faucets below 20°F', priority: 'medium' },
-  { id: 'go_bag', category: 'Fire Ready', label: 'Prepare a 10-minute grab-and-go bag (IDs, cash, N95 masks, meds)', priority: 'critical' },
-  { id: 'fire_mode_plan', category: 'Fire Ready', label: 'Identify 2 evacuation exits and practice Fire Mode (Evacuated / Still here / Need ride)', priority: 'high' },
-];
-
-export function getChecklistState() {
-  return readJson(KEYS.CHECKLIST, {});
-}
-
-export function setChecklistItem(itemId, checked) {
-  const current = getChecklistState();
-  const next = { ...current, [itemId]: Boolean(checked) };
-  writeJson(KEYS.CHECKLIST, next);
-  return next;
-}
-
-export function resetChecklistState() {
-  writeJson(KEYS.CHECKLIST, {});
-  return {};
 }
 
 // ---------- Emergency Mode (Winter / Fire) ----------
