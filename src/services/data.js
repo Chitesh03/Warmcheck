@@ -1,6 +1,15 @@
 import { resolveUSCityTimezone } from '../utils/formatTime.js';
+import { normalizeLang } from '../utils/i18n.js';
+import { roundCoordsApprox } from '../utils/geo.js';
 import { isSupabaseConfigured, supabase } from './supabase.js';
-import { getAuthSession, resolveDisplayName } from './auth.js';
+import { getAuthSession, isVolunteerVerified, resolveDisplayName } from './auth.js';
+import {
+  clearOfflineQueue,
+  enqueueOfflineAction,
+  getEmergencyMode,
+  getOfflineQueue,
+  recordVolunteerAction,
+} from './features.js';
 
 const STORAGE_KEYS = {
   LOCATION: 'warmcheck_location_v1',
@@ -25,7 +34,7 @@ const HOUR_MS = 60 * 60 * 1000;
 function readSessionRole() {
   try {
     const role = window.localStorage.getItem('warmcheck_selected_role_v1');
-    return role === 'resident' || role === 'volunteer' ? role : null;
+    return role === 'resident' || role === 'volunteer' || role === 'admin' ? role : null;
   } catch {
     return null;
   }
@@ -33,6 +42,7 @@ function readSessionRole() {
 
 function assertRoleDataAccess(allowedRole, actionLabel) {
   const activeRole = readSessionRole();
+  if (activeRole === 'admin') return;
   if (activeRole && activeRole !== allowedRole) {
     throw new Error(`Access denied: ${actionLabel} is restricted to ${allowedRole}s.`);
   }
@@ -140,6 +150,17 @@ function buildResidentFromProfileAndCheckIns(
           ? Boolean(userMeta.hasHeating)
           : true,
     usesMedicalEquipment: noteMeta.usesMedicalEquipment ?? Boolean(userMeta.usesMedicalEquipment),
+    medicalDetails: String(noteMeta.medicalDetails || userMeta.medicalDetails || '').trim(),
+    hasPets: noteMeta.hasPets ?? Boolean(userMeta.hasPets),
+    petDetails: String(noteMeta.petDetails || userMeta.petDetails || '').trim(),
+    buddies: Array.isArray(noteMeta.buddies)
+      ? noteMeta.buddies.slice(0, 2)
+      : Array.isArray(userMeta.buddies)
+        ? userMeta.buddies.slice(0, 2)
+        : [],
+    fireStatus: noteMeta.fireStatus || userMeta.fireStatus || 'none',
+    selfCheckEnabled: noteMeta.selfCheckEnabled ?? Boolean(userMeta.selfCheckEnabled),
+    lastMovedAt: noteMeta.lastMovedAt || userMeta.lastMovedAt || null,
     emergencyContact: noteMeta.emergencyContact || userMeta.emergencyContact || null,
     status,
     volunteerStatus:
@@ -393,18 +414,49 @@ export async function clearSavedLocation() {
 export function calculatePriority(resident) {
   const reasons = [];
   let score = 0;
+  const choices = Array.isArray(resident.helpRequest?.choices) ? resident.helpRequest.choices : [];
+  const hasPowerOutage =
+    choices.includes('Power out') ||
+    choices.includes('Power outage') ||
+    /power/i.test(String(resident.outageReport?.issueType || ''));
+  const hasNoHeat = !resident.hasHeating || choices.includes('No heat');
 
   if (resident.status === 'needs_help') {
     score += 5;
     reasons.push({ key: 'needs_help', label: 'Needs help', points: 5 });
   }
-  if (!resident.hasHeating) {
+  if (resident.fireStatus === 'need_ride') {
+    score += 5;
+    reasons.push({ key: 'fire_ride', label: '🔥 Needs evacuation ride', points: 5 });
+  } else if (resident.fireStatus === 'still_here') {
+    score += 2;
+    reasons.push({ key: 'fire_still_here', label: '🔥 Still at home', points: 2 });
+  }
+  if (hasNoHeat) {
     score += 3;
     reasons.push({ key: 'no_heating', label: 'No heating', points: 3 });
   }
   if (resident.usesMedicalEquipment) {
-    score += 3;
-    reasons.push({ key: 'medical_equipment', label: 'Medical equipment', points: 3 });
+    const medDetail = String(resident.medicalDetails || '').trim();
+    const isOutageBoost = hasPowerOutage || hasNoHeat;
+    const pts = isOutageBoost ? 5 : 3;
+    score += pts;
+    reasons.push({
+      key: 'medical_equipment',
+      label: isOutageBoost
+        ? `⚡ Medical outage${medDetail ? ` (${medDetail})` : ''}`
+        : `Medical equipment${medDetail ? ` (${medDetail})` : ''}`,
+      points: pts,
+    });
+  }
+  if (resident.hasPets) {
+    const petPts = getEmergencyMode() === 'fire' ? 2 : 1;
+    score += petPts;
+    reasons.push({
+      key: 'pets',
+      label: `Pets${resident.petDetails ? ` (${resident.petDetails})` : ''}`,
+      points: petPts,
+    });
   }
   if (resident.status === 'missed') {
     score += 2;
@@ -439,6 +491,51 @@ export async function getResidents() {
   const session = getAuthSession();
   const activeLoc = getActiveAnchor();
   const nowMs = Date.now();
+
+  const canSeeExactAddress =
+    session.role === 'admin' ||
+    Boolean(session.verified) ||
+    isVolunteerVerified(session.email) ||
+    isVolunteerVerified(session.userId);
+
+  const applyPrivacyMask = (built, statusDisplay) => {
+    const inEmergency =
+      built.status === 'needs_help' ||
+      built.status === 'missed' ||
+      statusDisplay.key === 'overdue' ||
+      built.fireStatus === 'need_ride';
+
+    if (canSeeExactAddress) {
+      return {
+        ...built,
+        addressVisible: true,
+        phone: inEmergency ? built.phone || '' : '',
+        statusDisplay,
+      };
+    }
+
+    const approxMain = roundCoordsApprox(built.lat, built.lng);
+    const approxHelp = built.helpRequest
+      ? {
+          ...built.helpRequest,
+          address: '',
+          lat: approxMain.lat,
+          lng: approxMain.lng,
+          locationPrecision: 'approximate',
+          redactedForUnverified: true,
+        }
+      : null;
+
+    return {
+      ...built,
+      lat: approxMain.lat,
+      lng: approxMain.lng,
+      helpRequest: approxHelp,
+      addressVisible: false,
+      phone: '',
+      statusDisplay,
+    };
+  };
 
   if (isSupabaseConfigured && supabase) {
     let profileRows = [];
@@ -524,31 +621,18 @@ export async function getResidents() {
         activeLoc
       );
       const statusDisplay = getStatusDisplay(built, nowMs);
-      const inEmergency =
-        built.status === 'needs_help' ||
-        built.status === 'missed' ||
-        statusDisplay.key === 'overdue';
-      return {
-        ...built,
-        phone: inEmergency ? built.phone || '' : '',
-        statusDisplay,
-      };
+      return applyPrivacyMask(built, statusDisplay);
     });
   }
 
   const { residents } = ensureInitialized();
   return residents.map((resident) => {
     const statusDisplay = getStatusDisplay(resident, nowMs);
-    const inEmergency =
-      resident.status === 'needs_help' ||
-      resident.status === 'missed' ||
-      statusDisplay.key === 'overdue';
-    return {
+    const built = {
       ...resident,
-      phone: inEmergency ? resident.phone || '' : '',
       priority: calculatePriority(resident),
-      statusDisplay,
     };
+    return applyPrivacyMask(built, statusDisplay);
   });
 }
 
@@ -734,6 +818,18 @@ export async function registerResident(profile) {
       livesAlone: Boolean(profile.livesAlone),
       hasHeating: Boolean(profile.hasHeating),
       usesMedicalEquipment: Boolean(profile.usesMedicalEquipment),
+      medicalDetails: String(profile.medicalDetails ?? prev.medicalDetails ?? '').trim(),
+      hasPets: profile.hasPets !== undefined ? Boolean(profile.hasPets) : Boolean(prev.hasPets),
+      petDetails: String(profile.petDetails ?? prev.petDetails ?? '').trim(),
+      buddies: Array.isArray(profile.buddies)
+        ? profile.buddies.slice(0, 2)
+        : Array.isArray(prev.buddies)
+          ? prev.buddies.slice(0, 2)
+          : [],
+      selfCheckEnabled:
+        profile.selfCheckEnabled !== undefined
+          ? Boolean(profile.selfCheckEnabled)
+          : Boolean(prev.selfCheckEnabled),
       emergencyContact: profile.emergencyContact || prev.emergencyContact || null,
     };
     residents[existingIndex] = savedResident;
@@ -751,6 +847,13 @@ export async function registerResident(profile) {
       livesAlone: Boolean(profile.livesAlone),
       hasHeating: Boolean(profile.hasHeating),
       usesMedicalEquipment: Boolean(profile.usesMedicalEquipment),
+      medicalDetails: String(profile.medicalDetails || '').trim(),
+      hasPets: Boolean(profile.hasPets),
+      petDetails: String(profile.petDetails || '').trim(),
+      buddies: Array.isArray(profile.buddies) ? profile.buddies.slice(0, 2) : [],
+      fireStatus: 'none',
+      selfCheckEnabled: Boolean(profile.selfCheckEnabled),
+      lastMovedAt: null,
       emergencyContact: profile.emergencyContact || null,
       status: 'due',
       volunteerStatus: 'none',
@@ -1734,14 +1837,14 @@ export async function setHighContrastPreference(enabled) {
 
 export async function getLanguagePreference() {
   try {
-    return window.localStorage.getItem(STORAGE_KEYS.LANGUAGE) === 'es' ? 'es' : 'en';
+    return normalizeLang(window.localStorage.getItem(STORAGE_KEYS.LANGUAGE));
   } catch {
     return 'en';
   }
 }
 
 export async function setLanguagePreference(lang) {
-  const normalized = lang === 'es' ? 'es' : 'en';
+  const normalized = normalizeLang(lang);
   try {
     window.localStorage.setItem(STORAGE_KEYS.LANGUAGE, normalized);
   } catch {
@@ -1788,4 +1891,268 @@ export async function setThemePreference(theme) {
     // Ignore storage quota errors
   }
   return value;
+}
+
+// ---------- Extended Feature Helpers ----------
+
+export async function updateResidentExtendedFields(residentId, patch = {}) {
+  const { residents } = ensureInitialized();
+  const idx = residents.findIndex((r) => r.id === residentId);
+  if (idx === -1) return null;
+  const updated = {
+    ...residents[idx],
+    ...patch,
+    buddies: Array.isArray(patch.buddies)
+      ? patch.buddies.slice(0, 2)
+      : residents[idx].buddies || [],
+  };
+  residents[idx] = updated;
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
+  return {
+    ...updated,
+    priority: calculatePriority(updated),
+    statusDisplay: getStatusDisplay(updated),
+  };
+}
+
+export async function updateFireStatus(residentId, fireStatus) {
+  const allowed = ['none', 'evacuated', 'still_here', 'need_ride'];
+  const nextFire = allowed.includes(fireStatus) ? fireStatus : 'none';
+  const nowIso = new Date().toISOString();
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    enqueueOfflineAction({ kind: 'fire_status', residentId, fireStatus: nextFire });
+  }
+
+  const { residents } = ensureInitialized();
+  const idx = residents.findIndex((r) => r.id === residentId);
+  if (idx === -1) return null;
+  const prev = residents[idx];
+  const isRide = nextFire === 'need_ride';
+  const updated = {
+    ...prev,
+    fireStatus: nextFire,
+    status: isRide ? 'needs_help' : nextFire === 'evacuated' ? 'safe' : prev.status,
+    lastCheckInAt: nowIso,
+    nextCheckInAt: nextFire === 'evacuated' ? new Date(Date.now() + CHECKIN_INTERVAL_HOURS * HOUR_MS).toISOString() : prev.nextCheckInAt,
+    helpRequest: isRide
+      ? {
+          choices: ['Stuck', 'Transport to a shelter'],
+          otherText: 'Fire mode: resident needs evacuation ride.',
+          address: prev.helpRequest?.address || '',
+          lat: prev.helpRequest?.lat ?? prev.lat,
+          lng: prev.helpRequest?.lng ?? prev.lng,
+          locationPrecision: prev.helpRequest?.locationPrecision || 'approximate',
+          requestedAt: nowIso,
+        }
+      : nextFire === 'evacuated'
+        ? null
+        : prev.helpRequest,
+  };
+  residents[idx] = updated;
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
+  return {
+    ...updated,
+    priority: calculatePriority(updated),
+    statusDisplay: getStatusDisplay(updated),
+  };
+}
+
+export async function recordSelfCheckMovement(residentId, autoCheckIn = true) {
+  const nowIso = new Date().toISOString();
+  const { residents } = ensureInitialized();
+  const idx = residents.findIndex((r) => r.id === residentId);
+  if (idx === -1) return null;
+  const prev = residents[idx];
+  const shouldMarkSafe = autoCheckIn && prev.status !== 'needs_help';
+  const updated = {
+    ...prev,
+    lastMovedAt: nowIso,
+    autoCheckedInAt: shouldMarkSafe ? nowIso : prev.autoCheckedInAt || null,
+    status: shouldMarkSafe ? 'safe' : prev.status,
+    lastCheckInAt: shouldMarkSafe ? nowIso : prev.lastCheckInAt,
+    nextCheckInAt: shouldMarkSafe
+      ? new Date(Date.now() + CHECKIN_INTERVAL_HOURS * HOUR_MS).toISOString()
+      : prev.nextCheckInAt,
+  };
+  residents[idx] = updated;
+  writeStorage(STORAGE_KEYS.RESIDENTS, residents);
+  return {
+    ...updated,
+    priority: calculatePriority(updated),
+    statusDisplay: getStatusDisplay(updated),
+  };
+}
+
+export function queueOfflineCheckIn(residentId, type, helpDetails = null) {
+  return enqueueOfflineAction({ kind: 'checkin', residentId, type, helpDetails });
+}
+
+export async function flushOfflineCheckInQueue() {
+  const queue = getOfflineQueue();
+  if (!Array.isArray(queue) || queue.length === 0) return { synced: 0 };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return { synced: 0 };
+
+  let synced = 0;
+  for (const item of queue) {
+    try {
+      if (item.kind === 'checkin' && item.residentId) {
+        await submitCheckIn(item.residentId, item.type, item.helpDetails || null);
+        synced += 1;
+      } else if (item.kind === 'fire_status' && item.residentId) {
+        await updateFireStatus(item.residentId, item.fireStatus);
+        synced += 1;
+      }
+    } catch {
+      // Leave item best-effort; continue
+    }
+  }
+  clearOfflineQueue();
+  return { synced };
+}
+
+export async function recordVolunteerCaseMetric(volunteerKey, type, resident = null) {
+  let responseMins = null;
+  if (type === 'resolve' && resident) {
+    const startMs = Date.parse(resident.helpRequest?.requestedAt || resident.lastCheckInAt || '');
+    if (!Number.isNaN(startMs)) {
+      responseMins = Math.max(1, Math.min(24 * 60, Math.round((Date.now() - startMs) / 60000)));
+    }
+  }
+  return recordVolunteerAction(volunteerKey || 'default', type, responseMins);
+}
+
+export async function seedSampleNeighborhood(location = null) {
+  const anchor = location || getActiveAnchor() || {
+    lat: 41.8781,
+    lng: -87.6298,
+    displayName: 'Chicago, Illinois',
+    shortName: 'Chicago',
+    timezone: 'America/Chicago',
+  };
+  const now = Date.now();
+  const isoAgo = (mins) => new Date(now - mins * 60 * 1000).toISOString();
+  const isoAhead = (hrs) => new Date(now + hrs * HOUR_MS).toISOString();
+  const baseLat = Number(anchor.lat) || 41.8781;
+  const baseLng = Number(anchor.lng) || -87.6298;
+
+  const sampleDefs = [
+    {
+      id: 'sample-1', name: 'Martha Kowalski', area: 'Maple District', phone: '(312) 555-0141',
+      dLat: 0.008, dLng: -0.006, address: '412 Maple St, Apt 2B',
+      livesAlone: true, hasHeating: false, usesMedicalEquipment: true, medicalDetails: 'Oxygen machine',
+      hasPets: true, petDetails: '1 cat (Mittens)', status: 'needs_help',
+      choices: ['No heat', 'Power out'], otherText: 'Power went out 2 hrs ago, backup battery at 40%. Need extra blankets.',
+      minsAgo: 38,
+    },
+    {
+      id: 'sample-2', name: 'Harold Jenkins', area: 'Maple District', phone: '(312) 555-0142',
+      dLat: 0.011, dLng: -0.003, address: '428 Maple St',
+      livesAlone: true, hasHeating: true, usesMedicalEquipment: false, hasPets: false,
+      status: 'needs_help', choices: ['Medication', 'Food'], otherText: 'Snowed in, need insulin pickup and food.',
+      minsAgo: 25,
+    },
+    {
+      id: 'sample-3', name: 'Elena Morales', area: 'Downtown', phone: '(312) 555-0143',
+      dLat: 0.004, dLng: 0.005, address: '185 State St, Unit 401',
+      livesAlone: false, hasHeating: false, usesMedicalEquipment: false, hasPets: true, petDetails: '2 dogs',
+      status: 'needs_help', choices: ['No heat', 'Stuck'], otherText: 'Furnace shut off; driveway iced over. Need blankets & ride.',
+      minsAgo: 52, fireStatus: 'need_ride',
+    },
+    {
+      id: 'sample-4', name: 'Arthur Chen', area: 'Oakwood', phone: '(312) 555-0144',
+      dLat: -0.009, dLng: -0.011, address: '702 Oakwood Ave',
+      livesAlone: true, hasHeating: true, usesMedicalEquipment: true, medicalDetails: 'CPAP machine',
+      hasPets: false, status: 'missed', choices: [], minsAgo: 960,
+    },
+    {
+      id: 'sample-5', name: 'Dorothy Patel', area: 'Riverfront', phone: '(312) 555-0145',
+      dLat: 0.015, dLng: 0.009, address: '910 River Walk',
+      livesAlone: true, hasHeating: true, usesMedicalEquipment: false, hasPets: true, petDetails: '1 small dog',
+      status: 'needs_help', choices: ['Food'], otherText: 'Low on groceries and water; would appreciate extra blankets.',
+      minsAgo: 44,
+    },
+    {
+      id: 'sample-6', name: 'Samuel Brooks', area: 'Maple District', phone: '(312) 555-0146',
+      dLat: 0.006, dLng: -0.012, address: '390 Maple St',
+      livesAlone: false, hasHeating: true, usesMedicalEquipment: false, hasPets: false,
+      status: 'safe', fireStatus: 'evacuated', minsAgo: 18,
+    },
+    {
+      id: 'sample-7', name: 'Rosa Delgado', area: 'Downtown', phone: '(312) 555-0147',
+      dLat: -0.004, dLng: 0.008, address: '220 Wabash Ave',
+      livesAlone: true, hasHeating: true, usesMedicalEquipment: false, hasPets: false,
+      status: 'safe', volunteerStatus: 'resolved', resolvedBy: 'Community Volunteer', resolvedMinsAgo: 12, minsAgo: 55,
+      lastDebrief: { reachedInTime: true, note: 'Checked in quickly with blankets!', submittedAt: isoAgo(5) },
+    },
+    {
+      id: 'sample-8', name: 'George Novak', area: 'Oakwood', phone: '(312) 555-0148',
+      dLat: -0.013, dLng: -0.004, address: '744 Oakwood Ave',
+      livesAlone: true, hasHeating: true, usesMedicalEquipment: false, hasPets: false,
+      status: 'due', fireStatus: 'still_here', minsAgo: 720,
+    },
+    {
+      id: 'sample-9', name: 'Priya Nair', area: 'Northside', phone: '(312) 555-0149',
+      dLat: 0.022, dLng: 0.003, address: '1205 N Clark St',
+      livesAlone: false, hasHeating: true, usesMedicalEquipment: false, hasPets: true, petDetails: '1 bird',
+      status: 'safe', minsAgo: 35,
+    },
+    {
+      id: 'sample-10', name: 'Walter Hughes', area: 'Riverfront', phone: '(312) 555-0150',
+      dLat: 0.012, dLng: 0.015, address: '812 River Rd',
+      livesAlone: true, hasHeating: false, usesMedicalEquipment: false, hasPets: false,
+      status: 'safe', volunteerStatus: 'resolved', resolvedBy: 'Community Volunteer', resolvedMinsAgo: 20, minsAgo: 62,
+      lastDebrief: { reachedInTime: true, note: 'Space heater delivered fast.', submittedAt: isoAgo(15) },
+    },
+  ];
+
+  const { residents: existing } = ensureInitialized();
+  const nonSample = existing.filter((r) => !String(r.id || '').startsWith('sample-'));
+
+  const seeded = sampleDefs.map((s) => ({
+    id: s.id,
+    name: s.name,
+    area: s.area,
+    phone: s.phone,
+    city: anchor.displayName || anchor.shortName || 'Chicago, Illinois',
+    timezone: resolveUSCityTimezone(anchor),
+    lat: Number((baseLat + s.dLat).toFixed(5)),
+    lng: Number((baseLng + s.dLng).toFixed(5)),
+    livesAlone: s.livesAlone,
+    hasHeating: s.hasHeating,
+    usesMedicalEquipment: s.usesMedicalEquipment,
+    medicalDetails: s.medicalDetails || '',
+    hasPets: s.hasPets,
+    petDetails: s.petDetails || '',
+    buddies: [
+      { name: 'Neighbor Alex', phone: '(312) 555-0191' },
+      { name: 'Neighbor Sam', phone: '(312) 555-0192' },
+    ],
+    fireStatus: s.fireStatus || 'none',
+    selfCheckEnabled: false,
+    status: s.status,
+    volunteerStatus: s.volunteerStatus || 'none',
+    resolvedBy: s.resolvedBy || '',
+    resolvedAt: s.resolvedMinsAgo ? isoAgo(s.resolvedMinsAgo) : null,
+    lastDebrief: s.lastDebrief || null,
+    lastCheckInAt: isoAgo(s.minsAgo),
+    nextCheckInAt: s.status === 'safe' ? isoAhead(20) : s.status === 'due' ? isoAhead(2) : null,
+    helpRequest:
+      s.status === 'needs_help'
+        ? {
+            choices: s.choices,
+            otherText: s.otherText || '',
+            address: s.address,
+            lat: Number((baseLat + s.dLat).toFixed(5)),
+            lng: Number((baseLng + s.dLng).toFixed(5)),
+            locationPrecision: 'exact',
+            requestedAt: isoAgo(s.minsAgo),
+          }
+        : null,
+    notes: s.otherText || 'Sample neighborhood household',
+  }));
+
+  const combined = [...nonSample, ...seeded];
+  writeStorage(STORAGE_KEYS.RESIDENTS, combined);
+  return combined.length;
 }

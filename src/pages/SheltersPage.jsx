@@ -32,6 +32,7 @@ import {
   requestShelterRide,
 } from '../services/data';
 import { loadSheltersForCity } from '../services/liveShelters';
+import { t } from '../utils/i18n';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -149,7 +150,7 @@ function createShelterPinIcon(shelter, isSelected) {
   });
 }
 
-export default function SheltersPage({ location, theme }) {
+export default function SheltersPage({ location, theme, lang = 'en' }) {
   const savedCityName = location?.displayName || location?.shortName || '';
 
   const [shelters, setShelters] = useState([]);
@@ -258,6 +259,8 @@ export default function SheltersPage({ location, theme }) {
         const result = await loadSheltersForCity(targetCity, {
           forceRefresh,
           signal: controller.signal,
+          lat: targetCity === savedCityName ? parseFloat(location.lat) : null,
+          lng: targetCity === savedCityName ? parseFloat(location.lng) : null,
           onStatusChange: (msg) => {
             if (!controller.signal.aborted) {
               setStatusMessage(msg);
@@ -519,14 +522,16 @@ export default function SheltersPage({ location, theme }) {
                 id="shelters-heading"
                 className="font-display text-[clamp(1.45rem,4vw,1.875rem)] font-extrabold text-ink"
               >
-                Shelters Near {activeCityLabel || location.shortName || location.displayName}
+                {t(lang, 'sheltersNear')} {activeCityLabel || location.shortName || location.displayName}
               </h1>
             </div>
             <p className="text-base text-ink-muted">
-              Warm indoor places and community shelters within ~10 km.
+              {t(lang, 'sheltersSubtitle')}
             </p>
             <p className="text-sm font-bold text-ink-muted">
-              Live data from OpenStreetMap. Call ahead to confirm availability.
+              {dataSourceLabel === 'Reference directory'
+                ? t(lang, 'shelterFallbackNotice')
+                : 'Live data from OpenStreetMap. Call ahead to confirm availability.'}
               {dataSourceLabel === 'OpenStreetMap (search)' && (
                 <span className="ml-2 inline-block rounded-md border border-edge bg-canvas px-2 py-0.5 text-xs font-extrabold text-accent-text">
                   Source: OpenStreetMap (search)
@@ -550,7 +555,7 @@ export default function SheltersPage({ location, theme }) {
               className={`h-5 w-5 shrink-0 ${searchingLive ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            <span>Refresh</span>
+            <span>{t(lang, 'refresh')}</span>
           </button>
         </div>
 
@@ -561,7 +566,7 @@ export default function SheltersPage({ location, theme }) {
             }`}
           >
             <div className="flex items-center justify-between text-sm font-bold text-ink-muted">
-              <span>Shelters found</span>
+              <span>{t(lang, 'sheltersFound')}</span>
               <Building2 className="h-5 w-5 text-emerald-400" aria-hidden="true" />
             </div>
             <p className="mt-1 font-display text-3xl font-extrabold text-ink">
@@ -578,7 +583,7 @@ export default function SheltersPage({ location, theme }) {
             }`}
           >
             <div className="flex items-center justify-between text-sm font-bold text-ink-muted">
-              <span>Closest shelter</span>
+              <span>{t(lang, 'closestShelter')}</span>
               <Navigation className="h-5 w-5 text-amber-400" aria-hidden="true" />
             </div>
             {closestShelter ? (
@@ -595,7 +600,7 @@ export default function SheltersPage({ location, theme }) {
                     onClick={() => handleFocusOnMap(closestShelter)}
                     className="font-extrabold text-sky-link underline underline-offset-2"
                   >
-                    Show on map
+                    {t(lang, 'showOnMap')}
                   </button>
                 </div>
               </>
@@ -641,7 +646,7 @@ export default function SheltersPage({ location, theme }) {
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Search any US city (e.g. Chicago, Boston, Minneapolis)..."
+                placeholder={t(lang, 'searchCityPlaceholder')}
                 className="min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas py-2.5 pl-11 pr-4 text-base text-ink placeholder-ink-muted/70 focus:border-amber-400 focus:outline-none"
               />
             </div>
@@ -650,16 +655,16 @@ export default function SheltersPage({ location, theme }) {
               disabled={searchingLive}
               className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-xl bg-amber-400 px-4 text-base font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-60"
             >
-              {searchingLive ? 'Searching...' : 'Search'}
+              {searchingLive ? t(lang, 'searching') : t(lang, 'search')}
             </button>
           </form>
 
           {/* View Mode Toggle: Both / List / Map */}
           <div className="flex rounded-xl border-2 border-edge bg-canvas p-1 md:col-span-4">
             {[
-              { id: 'both', label: 'List & Map', icon: Sparkles },
-              { id: 'list', label: 'List', icon: List },
-              { id: 'map', label: 'Map', icon: MapIcon },
+              { id: 'both', label: t(lang, 'listAndMap'), icon: Sparkles },
+              { id: 'list', label: t(lang, 'listOnly'), icon: List },
+              { id: 'map', label: t(lang, 'mapOnly'), icon: MapIcon },
             ].map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
@@ -692,7 +697,7 @@ export default function SheltersPage({ location, theme }) {
                     : 'border-edge bg-canvas text-ink hover:bg-surface-alt'
                 }`}
               >
-                {opt.label}
+                {opt.id === 'wheelchair' ? t(lang, 'wheelchairAccessible') : t(lang, 'allShelters')}
               </button>
             ))}
           </div>
@@ -903,7 +908,7 @@ export default function SheltersPage({ location, theme }) {
                           className="wc-btn inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-edge bg-canvas px-4 py-2 text-sm font-extrabold text-ink hover:border-amber-400 hover:bg-surface-hover"
                         >
                           <Car className="h-5 w-5 text-amber-400" aria-hidden="true" />
-                          <span>Request Ride Here</span>
+                          <span>{t(lang, 'requestRideHere')}</span>
                         </button>
 
                         <button
@@ -915,7 +920,7 @@ export default function SheltersPage({ location, theme }) {
                           className="wc-btn inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-edge bg-canvas px-4 py-2 text-sm font-bold text-ink hover:border-sky-400 hover:bg-surface-hover"
                         >
                           <MapPin className="h-4 w-4 text-sky-link" aria-hidden="true" />
-                          <span>Show on map</span>
+                          <span>{t(lang, 'showOnMap')}</span>
                         </button>
 
                         <a
@@ -926,7 +931,7 @@ export default function SheltersPage({ location, theme }) {
                           className="wc-btn inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-edge bg-canvas px-4 py-2 text-sm font-bold text-sky-link hover:border-sky-400 hover:bg-surface-hover"
                         >
                           <Navigation className="h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>Get directions</span>
+                          <span>{t(lang, 'getDirections')}</span>
                           <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         </a>
                       </div>
@@ -948,7 +953,7 @@ export default function SheltersPage({ location, theme }) {
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="font-display text-lg font-extrabold text-ink">
-                      Shelter Map
+                      {t(lang, 'shelterMapTitle')}
                     </h2>
                     <p className="text-sm text-ink-muted">
                       Centered on {activeCityLabel || location.displayName}
@@ -967,7 +972,7 @@ export default function SheltersPage({ location, theme }) {
                       }`}
                     >
                       <Snowflake className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>{showRadarLayer ? 'Radar: On' : 'Weather radar'}</span>
+                      <span>{showRadarLayer ? t(lang, 'radarOn') : t(lang, 'weatherRadar')}</span>
                     </button>
 
                     {isTouchDevice && (

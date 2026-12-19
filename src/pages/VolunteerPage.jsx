@@ -4,7 +4,7 @@ import VolunteerAuthPanel from '../components/VolunteerAuthPanel';
 import VolunteerDashboard from '../components/VolunteerDashboard';
 import { getVolunteerSession, logoutAll } from '../services/auth';
 
-export default function VolunteerPage({ location, theme }) {
+export default function VolunteerPage({ location, theme, lang = 'en' }) {
   const navigate = useNavigate();
   const [checkingSession, setCheckingSession] = useState(true);
   const [session, setSession] = useState({
@@ -53,6 +53,7 @@ export default function VolunteerPage({ location, theme }) {
         session={session}
         location={location}
         theme={theme}
+        lang={lang}
         onLogout={handleLogout}
       />
     );

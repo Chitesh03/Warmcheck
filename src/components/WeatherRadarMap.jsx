@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import L from 'leaflet';
 import { MapContainer, Marker, Popup, TileLayer, useMap } from 'react-leaflet';
-import { CloudRain, Hand, Lock, RefreshCw } from 'lucide-react';
+import { Building2, CloudRain, Hand, Lock, RefreshCw } from 'lucide-react';
 import { formatLocationDateTime } from '../utils/formatTime';
+import { loadSheltersForCity } from '../services/liveShelters';
+import { t } from '../utils/i18n';
 
 const RADAR_REFRESH_MS = 5 * 60 * 1000;
 
@@ -39,12 +41,22 @@ function MapController({ lat, lng, touchInteractive }) {
   return null;
 }
 
-export default function WeatherRadarMap({ location, theme }) {
+export default function WeatherRadarMap({ location, theme, lang = 'en' }) {
   const [radarUpdatedAt, setRadarUpdatedAt] = useState(() => Date.now());
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [mapUnlocked, setMapUnlocked] = useState(false);
+  const [showWarmingLayer, setShowWarmingLayer] = useState(false);
+  const [warmingCentres, setWarmingCentres] = useState([]);
   const isLight = theme === 'light';
   const orangeCardBorder = isLight ? 'border-amber-600' : 'border-amber-400/80';
+
+  const cityLookup = location?.displayName || location?.shortName || '';
+  useEffect(() => {
+    if (!showWarmingLayer || !cityLookup) return;
+    loadSheltersForCity(cityLookup, { lat: location?.lat, lng: location?.lng })
+      .then((res) => setWarmingCentres(Array.isArray(res?.shelters) ? res.shelters.slice(0, 20) : []))
+      .catch(() => {});
+  }, [showWarmingLayer, cityLookup, location?.lat, location?.lng]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.matchMedia) {
@@ -91,6 +103,17 @@ export default function WeatherRadarMap({ location, theme }) {
     [isLight]
   );
 
+  const warmingIcon = useMemo(
+    () =>
+      L.divIcon({
+        className: 'warmcheck-warming-pin',
+        html: `<div style="padding:2px 7px;border-radius:9999px;background:#0ea5e9;color:#080d17;border:2px solid #fff;font-size:10px;font-weight:900;white-space:nowrap;box-shadow:0 2px 8px rgba(14,165,233,0.65);">Warm</div>`,
+        iconSize: [44, 20],
+        iconAnchor: [22, 10],
+      }),
+    []
+  );
+
   const cityLabel = location?.displayName || location?.shortName || 'Your location';
   const touchInteractive = !isTouchDevice || mapUnlocked;
   const radarUrl = `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png?t=${radarUpdatedAt}`;
@@ -113,22 +136,38 @@ export default function WeatherRadarMap({ location, theme }) {
                 id="radar-heading"
                 className="font-display text-[2rem] font-extrabold leading-tight text-ink"
               >
-                Rain and snow radar
+                {t(lang, 'rainSnowRadar')}
               </h2>
             </div>
             <p className="text-[1.25rem] leading-snug text-ink-muted">
-              A clear map means no precipitation nearby.
+              {t(lang, 'radarHint')}
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setRadarUpdatedAt(Date.now())}
-            className="wc-btn inline-flex min-h-[64px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface px-4 py-2 text-[1.25rem] font-bold text-ink hover:bg-surface-hover"
-          >
-            <RefreshCw className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
-            <span>Refresh</span>
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShowWarmingLayer((p) => !p)}
+              aria-pressed={showWarmingLayer}
+              className={`wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border-2 px-3 py-2 text-sm font-extrabold ${
+                showWarmingLayer
+                  ? 'border-sky-400 bg-sky-500 text-slate-950'
+                  : 'border-edge bg-surface text-ink hover:bg-surface-hover'
+              }`}
+            >
+              <Building2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{showWarmingLayer ? t(lang, 'centresOn') : t(lang, 'warmingCentres')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRadarUpdatedAt(Date.now())}
+              className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-edge bg-surface px-4 py-2 text-base font-bold text-ink hover:bg-surface-hover"
+            >
+              <RefreshCw className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
+              <span>{t(lang, 'refresh')}</span>
+            </button>
+          </div>
         </div>
 
         {isTouchDevice && (
@@ -187,6 +226,18 @@ export default function WeatherRadarMap({ location, theme }) {
               <span className="text-base font-bold text-slate-900">{cityLabel}</span>
             </Popup>
           </Marker>
+          {showWarmingLayer &&
+            warmingCentres.map((c) => (
+              <Marker key={c.id} position={[c.lat, c.lng]} icon={warmingIcon}>
+                <Popup>
+                  <div className="text-slate-900 space-y-0.5">
+                    <p className="text-sm font-extrabold">{c.name}</p>
+                    <p className="text-xs">{c.address}</p>
+                    <p className="text-xs font-bold">{c.hours}</p>
+                  </div>
+                </Popup>
+              </Marker>
+            ))}
         </MapContainer>
       </div>
 

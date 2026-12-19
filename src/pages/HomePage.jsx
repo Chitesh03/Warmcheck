@@ -18,6 +18,7 @@ import {
 import WeatherRadarMap from '../components/WeatherRadarMap';
 import NearbyAlertsCard from '../components/NearbyAlertsCard';
 import { dismissColdBanner, isColdBannerDismissed } from '../services/data';
+import { saveCachedWeatherAlert } from '../services/features';
 import { fetchLocationWeather, formatUSCityDisplay } from '../services/weather';
 import { formatLocationClock, resolveUSCityTimezone } from '../utils/formatTime';
 import { resolveDisplayName } from '../services/auth';
@@ -99,6 +100,15 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
     try {
       const data = await fetchLocationWeather(effectiveLocation);
       setWeather(data);
+      if (data?.warning) {
+        saveCachedWeatherAlert({
+          level: data.warning.level,
+          badge: data.warning.badge,
+          headline: data.warning.headline,
+          tempF: data.tempF,
+          location: locationLabel,
+        });
+      }
     } catch {
       setWeatherError(`Weather for ${locationLabel} could not load right now.`);
       setWeather(null);
@@ -157,9 +167,18 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
               </span>
               <span className="text-base font-extrabold">{weather.warning.headline}</span>
             </div>
-            <p className="text-sm font-semibold">
-              <strong>{t(lang, 'recommendedAction')}:</strong> {weather.warning.advice}
-            </p>
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge-subtle bg-canvas px-3.5 py-2.5 text-sm font-bold text-ink">
+                <span>{t(lang, 'recommendedAction')}:</span>
+                <Link
+                  to={session?.role === 'resident' ? '/resident' : '/resident/start'}
+                  className="rounded-lg bg-amber-400 px-3 py-1 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                >
+                  {t(lang, 'checkInCta')} →
+                </Link>
+              </div>
+              <p className="text-sm font-semibold">
+                {weather.warning.advice}
+              </p>
           </div>
           {!isExtremeCold && (
             <button
@@ -188,10 +207,10 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
                   id="home-hero-heading"
                   className="font-display text-[1.85rem] font-extrabold leading-tight tracking-tight text-ink xl:text-[2.1rem]"
                 >
-                  Hello {resolveDisplayName(session.name, session.email)}! How are you today?
+                  {t(lang, 'helloUser')} {resolveDisplayName(session.name, session.email)}! {t(lang, 'howAreYouToday')}
                 </h1>
                 <p className="mt-1.5 text-base font-medium text-ink-muted">
-                  Here is today&apos;s weather outlook and community activity for {locationLabel}.
+                  {t(lang, 'weatherOutlookNote')} {locationLabel}.
                 </p>
 
                 <div className="mt-3 space-y-2.5">
@@ -204,22 +223,21 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
                     ) : (
                       <UserCheck className="h-6 w-6 shrink-0" aria-hidden="true" />
                     )}
-                    <span>Go to my dashboard</span>
+                    <span>{t(lang, 'goDashboard')}</span>
                   </Link>
                 </div>
               </>
             ) : (
               <>
-                <h1
-                  id="home-hero-heading"
-                  className="font-display text-[1.85rem] font-extrabold leading-tight tracking-tight text-ink xl:text-[2.1rem]"
-                >
-                  WarmCheck: Community Cold-Snap Network
-                </h1>
-                <p className="mt-1.5 text-base font-medium text-ink-muted">
-                  Older adults check in during freezing weather so local volunteers can follow up
-                  and share warm shelter resources across the USA.
-                </p>
+                  <h1
+                    id="home-hero-heading"
+                    className="font-display text-[1.85rem] font-extrabold leading-tight tracking-tight text-ink xl:text-[2.1rem]"
+                  >
+                    {t(lang, 'homePublicTitle')}
+                  </h1>
+                  <p className="mt-1.5 text-base font-medium text-ink-muted">
+                    {t(lang, 'homePublicSubtitle')}
+                  </p>
 
                 <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Link
@@ -227,7 +245,7 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
                     className="wc-btn flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl bg-amber-400 px-4 py-3 text-center text-[1.2rem] font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
                   >
                     <UserCheck className="h-6 w-6 shrink-0" aria-hidden="true" />
-                    <span>I&apos;m a resident</span>
+                    <span>{t(lang, 'navResidentStart')}</span>
                   </Link>
 
                   <Link
@@ -237,17 +255,17 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
                     }`}
                   >
                     <ShieldAlert className="h-6 w-6 shrink-0 text-ink" aria-hidden="true" />
-                    <span>I&apos;m a volunteer</span>
+                    <span>{t(lang, 'navVolunteerStart')}</span>
                   </Link>
                 </div>
 
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge-subtle bg-canvas px-3.5 py-2.5 text-sm font-bold text-ink">
-                  <span>Need daily cold-weather check-ins?</span>
+                  <span>{t(lang, 'needDailyCheckIns')}</span>
                   <Link
                     to="/resident/start?mode=signup"
                     className="text-accent-text underline underline-offset-2"
                   >
-                    Sign up as resident →
+                    {t(lang, 'signUpResident')}
                   </Link>
                 </div>
               </>
@@ -276,13 +294,13 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
 
             {!location && onChangeLocation && (
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-ink-muted">
-                <span>Showing sample weather for {locationLabel}.</span>
+                <span>{t(lang, 'sampleWeatherNote')} {locationLabel}.</span>
                 <button
                   type="button"
                   onClick={onChangeLocation}
                   className="text-accent-text underline underline-offset-2"
                 >
-                  Choose your US city
+                  {t(lang, 'chooseYourCity')}
                 </button>
               </div>
             )}
@@ -302,7 +320,7 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
                     id="clock-heading"
                     className="font-display text-[2rem] font-extrabold leading-tight text-ink"
                   >
-                    Local time
+                    {t(lang, 'localTime')}
                   </h2>
                 </div>
 
@@ -338,7 +356,7 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
                   />
                   <div className="min-w-0">
                     <span className="block text-[1.125rem] font-bold leading-tight text-ink-muted">
-                      Sunrise
+                      {t(lang, 'sunrise')}
                     </span>
                     <span className="block text-[1.25rem] font-extrabold leading-tight text-ink">
                       {weather?.sunrise || '—'}
@@ -350,7 +368,7 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
                   <Sunset className="h-7 w-7 shrink-0 text-accent-text" aria-hidden="true" />
                   <div className="min-w-0">
                     <span className="block text-[1.125rem] font-bold leading-tight text-ink-muted">
-                      Sunset
+                      {t(lang, 'sunset')}
                     </span>
                     <span className="block text-[1.25rem] font-extrabold leading-tight text-ink">
                       {weather?.sunset || '—'}
@@ -438,12 +456,12 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
                             }`}
                             aria-hidden="true"
                           />
-                          <span>Refresh</span>
+                          <span>{t(lang, 'refresh')}</span>
                         </button>
                       </div>
 
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[1.125rem] font-bold">
-                        <span className="text-accent-text">Feels {weather.feelsLikeF}°F</span>
+                        <span className="text-accent-text">{t(lang, 'feelsLike')} {weather.feelsLikeF}°F</span>
                         <span className="inline-flex items-center gap-1.5 text-ink-muted">
                           <Wind className="h-4 w-4 shrink-0 text-sky-link" aria-hidden="true" />
                           <span>
@@ -473,7 +491,7 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
                 className="wc-btn mt-2.5 flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-xl bg-amber-400 px-4 py-3 text-[1.25rem] font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
               >
                 <CalendarDays className="h-6 w-6 shrink-0" aria-hidden="true" />
-                <span>See forecast</span>
+                <span>{t(lang, 'seeForecast')}</span>
               </Link>
             </section>
           </div>
@@ -481,7 +499,7 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
 
         {/* Right column on laptop (1280px+): Rain and snow radar filling full height */}
         <div className="flex xl:col-span-5">
-          <WeatherRadarMap location={effectiveLocation} theme={theme} />
+          <WeatherRadarMap location={effectiveLocation} theme={theme} lang={lang} />
         </div>
       </div>
 
@@ -490,6 +508,7 @@ export default function HomePage({ location, onChangeLocation, session, theme, l
         location={effectiveLocation}
         theme={theme}
         orangeCardBorder={orangeCardBorder}
+        lang={lang}
       />
     </div>
   );

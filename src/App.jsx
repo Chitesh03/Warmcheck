@@ -10,6 +10,10 @@ import ResidentAuthPage from './pages/ResidentAuthPage';
 import VolunteerPage from './pages/VolunteerPage';
 import VolunteerAuthPage from './pages/VolunteerAuthPage';
 import SheltersPage from './pages/SheltersPage';
+import PreparePage from './pages/PreparePage';
+import ImpactPage from './pages/ImpactPage';
+import AdminPage from './pages/AdminPage';
+import { normalizeLang } from './utils/i18n';
 import {
   getAuthSession,
   initAuthSession,
@@ -88,7 +92,12 @@ function RequireRole({ allowedRole, session, onRedirect, children }) {
   }
 
   if (active.role !== allowedRole) {
-    const dest = active.role === 'volunteer' ? '/volunteer' : '/resident';
+    const dest =
+      active.role === 'admin'
+        ? '/admin'
+        : active.role === 'volunteer'
+          ? '/volunteer'
+          : '/resident';
     const message =
       allowedRole === 'volunteer'
         ? 'That page is for volunteers only.'
@@ -241,8 +250,12 @@ function AppShell() {
     await setHighContrastPreference(next);
   }
 
-  async function handleToggleLanguage() {
-    const next = lang === 'en' ? 'es' : 'en';
+  async function handleToggleLanguage(nextLangArg) {
+    const order = ['en', 'es', 'zh', 'hi'];
+    const next =
+      typeof nextLangArg === 'string'
+        ? normalizeLang(nextLangArg)
+        : order[(order.indexOf(normalizeLang(lang)) + 1) % order.length];
     setLangState(next);
     document.documentElement.setAttribute('lang', next);
     await setLanguagePreference(next);
@@ -372,7 +385,7 @@ function AppShell() {
           path="/resident"
           element={
             <RequireRole allowedRole="resident" session={session} onRedirect={showRedirectToast}>
-              <ResidentPage location={effectiveLocation} theme={theme} />
+              <ResidentPage location={effectiveLocation} theme={theme} lang={lang} />
             </RequireRole>
           }
         />
@@ -381,19 +394,34 @@ function AppShell() {
           path="/volunteer"
           element={
             <RequireRole allowedRole="volunteer" session={session} onRedirect={showRedirectToast}>
-              <VolunteerPage location={effectiveLocation} theme={theme} />
+              <VolunteerPage location={effectiveLocation} theme={theme} lang={lang} />
             </RequireRole>
           }
         />
 
         <Route
+          path="/prepare"
+          element={<PreparePage location={effectiveLocation} theme={theme} lang={lang} />}
+        />
+
+        <Route
+          path="/impact"
+          element={<ImpactPage location={effectiveLocation} theme={theme} lang={lang} />}
+        />
+
+        <Route
+          path="/admin"
+          element={<AdminPage location={effectiveLocation} theme={theme} lang={lang} />}
+        />
+
+        <Route
           path="/forecast"
-          element={<ForecastPage location={effectiveLocation} theme={theme} />}
+          element={<ForecastPage location={effectiveLocation} theme={theme} lang={lang} />}
         />
 
         <Route
           path="/shelters"
-          element={<SheltersPage location={effectiveLocation} theme={theme} />}
+          element={<SheltersPage location={effectiveLocation} theme={theme} lang={lang} />}
         />
 
         <Route path="*" element={<Navigate to="/" replace />} />

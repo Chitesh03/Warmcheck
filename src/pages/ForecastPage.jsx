@@ -16,11 +16,12 @@ import {
   Wind,
 } from 'lucide-react';
 import { fetchLocationForecast } from '../services/weather';
+import { t } from '../utils/i18n';
 
 const TABS = [
-  { id: 'temperature', label: 'Temperature', icon: Thermometer, unit: '°F' },
-  { id: 'precipitation', label: 'Precipitation', icon: Droplets, unit: '%' },
-  { id: 'wind', label: 'Wind', icon: Wind, unit: 'mph' },
+  { id: 'temperature', labelKey: 'tabTemperature', icon: Thermometer, unit: '°F' },
+  { id: 'precipitation', labelKey: 'tabPrecipitation', icon: Droplets, unit: '%' },
+  { id: 'wind', labelKey: 'tabWind', icon: Wind, unit: 'mph' },
 ];
 
 function WeatherIcon({ type, className }) {
@@ -276,7 +277,7 @@ function HourlyChart({ hours, activeTab, isLight, isNarrowPhone, selectedHourIdx
   );
 }
 
-export default function ForecastPage({ location, theme }) {
+export default function ForecastPage({ location, theme, lang = 'en' }) {
   const [forecast, setForecast] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -329,12 +330,12 @@ export default function ForecastPage({ location, theme }) {
           className="wc-btn inline-flex min-h-[56px] items-center gap-2.5 rounded-2xl border-2 border-edge bg-surface px-5 py-3 text-[1.125rem] font-extrabold text-ink hover:border-amber-500 hover:bg-surface-hover"
         >
           <ArrowLeft className="h-5 w-5 shrink-0 text-ink" aria-hidden="true" />
-          <span>Back to Home</span>
+          <span>{t(lang, 'backToHome')}</span>
         </Link>
 
         {forecast?.timezone && (
           <span className="rounded-xl border border-edge-subtle bg-surface px-4 py-2 text-base font-bold text-ink-muted">
-            Time zone: {forecast.timezone}
+            {t(lang, 'timeZone')}: {forecast.timezone}
           </span>
         )}
       </div>
@@ -346,7 +347,7 @@ export default function ForecastPage({ location, theme }) {
             8-Day Forecast · {cityLabel}
           </h1>
           <p className="mt-3 text-[1.25rem] text-ink-muted">
-            Loading hourly temperature, precipitation, and wind from Open-Meteo...
+            {t(lang, 'loadingForecast')}
           </p>
         </section>
       )}
@@ -375,7 +376,7 @@ export default function ForecastPage({ location, theme }) {
                 className="wc-btn inline-flex min-h-[56px] items-center gap-2.5 rounded-xl bg-amber-400 px-6 py-3 text-[1.125rem] font-extrabold text-slate-950 hover:bg-amber-300"
               >
                 <RefreshCw className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <span>Try again</span>
+                <span>{t(lang, 'tryAgain')}</span>
               </button>
             </div>
           </div>
@@ -390,7 +391,7 @@ export default function ForecastPage({ location, theme }) {
             <div className="flex flex-col gap-4 border-b border-edge-subtle pb-5 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <h1 className="font-display text-[2rem] font-extrabold leading-tight text-ink">
-                  {cityLabel} Forecast
+                  {cityLabel} {t(lang, 'forecastTitle')}
                 </h1>
                 <p className="mt-1 text-[1.25rem] font-bold text-accent-text">
                   {selectedDay.fullDayName}, {selectedDay.shortDate} · High {selectedDay.highF}°F /
@@ -404,7 +405,7 @@ export default function ForecastPage({ location, theme }) {
                 aria-label="Forecast metric"
                 className="grid grid-cols-1 gap-2 sm:grid-cols-3"
               >
-                {TABS.map(({ id, label, icon: Icon }) => {
+                {TABS.map(({ id, labelKey, icon: Icon }) => {
                   const isActive = activeTab === id;
                   return (
                     <button
@@ -420,7 +421,7 @@ export default function ForecastPage({ location, theme }) {
                       }`}
                     >
                       <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-                      <span>{label}</span>
+                      <span>{t(lang, labelKey)}</span>
                     </button>
                   );
                 })}
@@ -449,10 +450,10 @@ export default function ForecastPage({ location, theme }) {
                 id="daily-strip-heading"
                 className="font-display text-[1.75rem] font-extrabold text-ink sm:text-[2rem]"
               >
-                8-Day Outlook
+                {t(lang, 'forecastOutlook')}
               </h2>
               <span className="text-base font-bold text-ink-muted">
-                Tap a day to update the graph
+                {t(lang, 'forecastHint')}
               </span>
             </div>
 

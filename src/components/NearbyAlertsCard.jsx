@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { fetchActiveAlerts, fetchLocalNews, fetchNearbyWildfires } from '../services/weather';
 import { formatLocationDateTime } from '../utils/formatTime';
+import { t } from '../utils/i18n';
 
 const ALERTS_REFRESH_MS = 10 * 60 * 1000;
 const NEWS_REFRESH_MS = 15 * 60 * 1000;
@@ -47,9 +48,9 @@ export function sortFireAlerts(items) {
 }
 
 const FILTERS = [
-  { id: 'all', label: 'All', icon: ShieldAlert },
-  { id: 'weather', label: 'Weather', icon: CloudLightning },
-  { id: 'fire', label: 'Fire', icon: Flame },
+  { id: 'all', labelKey: 'filterAll', icon: ShieldAlert },
+  { id: 'weather', labelKey: 'filterWeather', icon: CloudLightning },
+  { id: 'fire', labelKey: 'filterFire', icon: Flame },
 ];
 
 function getSeverityBadgeStyle(severity, isLight) {
@@ -86,7 +87,7 @@ function formatContainment(containment) {
   return `${containment}% contained`;
 }
 
-export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) {
+export default function NearbyAlertsCard({ location, theme, orangeCardBorder, lang = 'en' }) {
   const [weatherAlerts, setWeatherAlerts] = useState([]);
   const [fireAlerts, setFireAlerts] = useState([]);
   const [weatherError, setWeatherError] = useState(false);
@@ -251,11 +252,11 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
               id="nearby-alerts-heading"
               className="font-display text-[2rem] font-extrabold leading-tight text-ink"
             >
-              Nearby alerts
+              {t(lang, 'nearbyAlerts')}
             </h2>
           </div>
           <p className="text-[1.25rem] text-ink-muted">
-            Weather alerts, wildfires within 100 miles, and winter emergency news for {cityLabel}
+            {t(lang, 'nearbyAlertsSubtitle')} {cityLabel}
           </p>
           <p className="text-base font-bold text-ink-muted">Last updated: {lastUpdatedText}</p>
         </div>
@@ -270,7 +271,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
             className={`h-5 w-5 shrink-0 text-ink ${loading ? 'animate-spin' : ''}`}
             aria-hidden="true"
           />
-          <span>Refresh</span>
+          <span>{t(lang, 'refresh')}</span>
         </button>
       </div>
 
@@ -280,7 +281,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
         aria-label="Filter official alerts"
         className="mt-4 flex flex-wrap gap-2.5"
       >
-        {FILTERS.map(({ id, label, icon: Icon }) => {
+        {FILTERS.map(({ id, labelKey, icon: Icon }) => {
           const active = filter === id;
           return (
             <button
@@ -299,7 +300,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
                 aria-hidden="true"
               />
               <span>
-                {label} ({counts[id]})
+                {t(lang, labelKey)} ({counts[id]})
               </span>
             </button>
           );
@@ -375,7 +376,7 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
                 ? 'Weather alerts are currently unavailable.'
                 : filter === 'fire' && fireError
                   ? 'Wildfire alerts are currently unavailable.'
-                  : 'No active alerts found from these sources'}
+                  : t(lang, 'noActiveAlerts')}
             </p>
           </div>
         )}
@@ -565,10 +566,10 @@ export default function NearbyAlertsCard({ location, theme, orangeCardBorder }) 
             <div className="flex flex-wrap items-center gap-2.5">
               <Newspaper className="h-6 w-6 shrink-0 text-accent-text" aria-hidden="true" />
               <h3 className="font-display text-[1.5rem] font-extrabold leading-tight text-ink sm:text-[1.75rem]">
-                Winter and emergency news
+                {t(lang, 'localNewsTitle')}
               </h3>
               <span className="rounded-lg border border-amber-500/60 bg-amber-500/15 px-3 py-1 text-sm font-extrabold text-accent-text">
-                News reports, not official alerts
+                {t(lang, 'newsNotOfficial')}
               </span>
             </div>
             <p className="text-base font-bold text-ink-muted">

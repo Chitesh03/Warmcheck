@@ -16,6 +16,7 @@ const EMPTY_SESSION = {
   email: '',
   phone: '',
   city: '',
+  verified: false,
 };
 
 let authListenerAttached = false;
@@ -58,7 +59,7 @@ function readSavedCityLabel() {
 export function getSelectedRole() {
   try {
     const val = window.localStorage.getItem(SELECTED_ROLE_KEY);
-    return val === 'resident' || val === 'volunteer' ? val : null;
+    return val === 'resident' || val === 'volunteer' || val === 'admin' ? val : null;
   } catch {
     return null;
   }
@@ -66,7 +67,7 @@ export function getSelectedRole() {
 
 export function setSelectedRole(role) {
   try {
-    if (role === 'resident' || role === 'volunteer') {
+    if (role === 'resident' || role === 'volunteer' || role === 'admin') {
       window.localStorage.setItem(SELECTED_ROLE_KEY, role);
     }
   } catch {
@@ -108,14 +109,17 @@ export function subscribeAuthChange(callback) {
 function writeCachedSession(session) {
   try {
     if (session?.signedIn) {
+      const normalizedRole =
+        session.role === 'volunteer' || session.role === 'admin' ? session.role : 'resident';
       const normalized = {
         signedIn: true,
         userId: String(session.userId || ''),
-        role: session.role === 'volunteer' ? 'volunteer' : 'resident',
+        role: normalizedRole,
         name: resolveDisplayName(session.name, session.email),
         email: String(session.email || '').trim().toLowerCase(),
         phone: String(session.phone || '').trim(),
         city: String(session.city || '').trim(),
+        verified: normalizedRole === 'admin' ? true : Boolean(session.verified),
       };
       window.localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify(normalized));
       setSelectedRole(normalized.role);
@@ -137,7 +141,7 @@ export function getAuthSession() {
       const parsed = JSON.parse(rawCache);
       if (
         parsed?.signedIn &&
-        (parsed.role === 'resident' || parsed.role === 'volunteer') &&
+        (parsed.role === 'resident' || parsed.role === 'volunteer' || parsed.role === 'admin') &&
         (!role || parsed.role === role)
       ) {
         return {
@@ -148,6 +152,7 @@ export function getAuthSession() {
           email: String(parsed.email || ''),
           phone: String(parsed.phone || ''),
           city: String(parsed.city || ''),
+          verified: parsed.role === 'admin' ? true : Boolean(parsed.verified),
         };
       }
     }
@@ -164,6 +169,7 @@ export function getAuthSession() {
           email: String(parsed.email || ''),
           phone: String(parsed.phone || ''),
           city: String(parsed.city || ''),
+          verified: Boolean(parsed.verified),
         };
       }
     }
@@ -179,6 +185,7 @@ export function getAuthSession() {
           email: String(parsed.email || ''),
           phone: String(parsed.phone || ''),
           city: String(parsed.city || ''),
+          verified: false,
         };
       }
     }
@@ -502,6 +509,7 @@ function writeSession(session) {
           email: session.email || '',
           phone: session.phone || '',
           city: session.city || '',
+          verified: Boolean(session.verified),
         })
       );
     } else {
@@ -536,11 +544,13 @@ export async function getVolunteerSession() {
     if (parsed?.signedIn) {
       return {
         signedIn: true,
+        userId: String(parsed.userId || ''),
         name: resolveDisplayName(parsed.name, parsed.email),
         age: typeof parsed.age === 'number' ? parsed.age : null,
         email: String(parsed.email || ''),
         phone: String(parsed.phone || ''),
         city: String(parsed.city || ''),
+        verified: Boolean(parsed.verified),
       };
     }
     return { signedIn: false, name: '', age: null, email: '', phone: '' };
@@ -733,6 +743,7 @@ export async function signUpVolunteer({
     emergencyContactPhone: parsedEmergencyPhone ? parsedEmergencyPhone.formatted : '',
     availabilityHours: cleanAvailability,
     waiverAcceptedAt: new Date().toISOString(),
+    verified: false,
     passwordSalt: saltHex,
     passwordHash: hashHex,
     createdAt: new Date().toISOString(),
@@ -749,6 +760,7 @@ export async function signUpVolunteer({
     email: newAccount.email,
     phone: newAccount.phone,
     city: newAccount.city,
+    verified: Boolean(newAccount.verified),
   });
   writeSession(session);
   try {
@@ -806,6 +818,7 @@ export async function signInVolunteer({ email, identifier, password }) {
     email: account.email || '',
     phone: account.phone || '',
     city: account.city || '',
+    verified: Boolean(account.verified),
   });
   writeSession(session);
   try {
@@ -1163,4 +1176,134 @@ export async function logoutAll() {
   writeCachedSession(null);
   emitAuthChange();
   return { ...EMPTY_SESSION };
+}
+
+const VERIFIED_VOLUNTEERS_KEY = 'warmcheck_verified_volunteers_v1';
+
+function readVerifiedMap() {
+  try {
+    const raw = window.localStorage.getItem(VERIFIED_VOLUNTEERS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function isVolunteerVerified(userIdOrEmail) {
+  if (!userIdOrEmail) return false;
+  const key = String(userIdOrEmail).trim().toLowerCase();
+  const map = readVerifiedMap();
+  if (typeof map[key] === 'boolean') return map[key];
+  const accounts = readAccounts();
+  const match = accounts.find(
+    (a) =>
+      String(a.id || '').toLowerCase() === key ||
+      String(a.email || '').toLowerCase() === key
+  );
+  return Boolean(match?.verified);
+}
+
+export function listVolunteersForAdmin() {
+  const accounts = readAccounts();
+  const map = readVerifiedMap();
+  const current = getAuthSession();
+  const list = accounts.map((acc) => ({
+    id: acc.id,
+    name: acc.name,
+    email: acc.email,
+    phone: acc.phone,
+    city: acc.city || '',
+    availabilityHours: acc.availabilityHours || '',
+    waiverAcceptedAt: acc.waiverAcceptedAt || acc.createdAt,
+    verified:
+      typeof map[String(acc.email || '').toLowerCase()] === 'boolean'
+        ? map[String(acc.email || '').toLowerCase()]
+        : typeof map[String(acc.id || '').toLowerCase()] === 'boolean'
+          ? map[String(acc.id || '').toLowerCase()]
+          : Boolean(acc.verified),
+  }));
+
+  if (
+    current.signedIn &&
+    current.role === 'volunteer' &&
+    !list.some(
+      (v) =>
+        (current.email && v.email.toLowerCase() === current.email.toLowerCase()) ||
+        (current.userId && v.id === current.userId)
+    )
+  ) {
+    const k = String(current.email || current.userId).toLowerCase();
+    list.unshift({
+      id: current.userId || 'active-vol',
+      name: current.name,
+      email: current.email,
+      phone: current.phone,
+      city: current.city,
+      availabilityHours: 'Active session',
+      waiverAcceptedAt: new Date().toISOString(),
+      verified: typeof map[k] === 'boolean' ? map[k] : Boolean(current.verified),
+    });
+  }
+
+  return list;
+}
+
+export function setVolunteerVerified(identifier, verified) {
+  const key = String(identifier || '').trim().toLowerCase();
+  if (!key) return false;
+  const val = Boolean(verified);
+  const map = readVerifiedMap();
+  map[key] = val;
+
+  const accounts = readAccounts();
+  let updatedAccounts = false;
+  const nextAccounts = accounts.map((acc) => {
+    if (
+      String(acc.email || '').toLowerCase() === key ||
+      String(acc.id || '').toLowerCase() === key
+    ) {
+      updatedAccounts = true;
+      if (acc.id) map[String(acc.id).toLowerCase()] = val;
+      if (acc.email) map[String(acc.email).toLowerCase()] = val;
+      return { ...acc, verified: val };
+    }
+    return acc;
+  });
+
+  try {
+    window.localStorage.setItem(VERIFIED_VOLUNTEERS_KEY, JSON.stringify(map));
+  } catch {}
+  if (updatedAccounts) {
+    writeAccounts(nextAccounts);
+  }
+
+  // Keep active session in sync if this volunteer is currently signed in
+  const current = getAuthSession();
+  if (
+    current.signedIn &&
+    current.role === 'volunteer' &&
+    (String(current.email || '').toLowerCase() === key ||
+      String(current.userId || '').toLowerCase() === key)
+  ) {
+    const updated = writeCachedSession({ ...current, verified: val });
+    writeSession(updated);
+    emitAuthChange();
+  }
+  return val;
+}
+
+export async function signInAdmin({ name = 'City Coordinator', email = 'admin@warmcheck.local' } = {}) {
+  const city = readSavedCityLabel() || 'Chicago, Illinois';
+  const session = writeCachedSession({
+    signedIn: true,
+    userId: 'admin-local',
+    role: 'admin',
+    name: cleanDisplayName(name) || 'City Coordinator',
+    email: String(email || 'admin@warmcheck.local').trim().toLowerCase(),
+    phone: '(312) 555-0100',
+    city,
+    verified: true,
+  });
+  emitAuthChange();
+  return session;
 }

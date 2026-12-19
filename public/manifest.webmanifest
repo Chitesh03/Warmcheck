@@ -1,0 +1,46 @@
+{
+  "name": "WarmCheck — Community Safety & Check-In",
+  "short_name": "WarmCheck",
+  "description": "Cold-snap & wildfire wellness check-in, warming centres, volunteer dispatch, and offline emergency preparedness.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#080D17",
+  "theme_color": "#F59E0B",
+  "categories": ["utilities", "lifestyle", "social"],
+  "icons": [
+    {
+      "src": "/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "I'm OK Check-In",
+      "short_name": "Check In",
+      "url": "/resident",
+      "description": "Open your daily check-in screen"
+    },
+    {
+      "name": "Find Warming Centre",
+      "short_name": "Shelters",
+      "url": "/shelters",
+      "description": "Locate nearby open warming centres"
+    },
+    {
+      "name": "Readiness Checklist",
+      "short_name": "Prepare",
+      "url": "/prepare",
+      "description": "Take the readiness quiz and view your checklist"
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   Contrast,
+  Download,
   Flame,
   Globe,
   LogOut,
@@ -14,28 +15,46 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { t } from '../utils/i18n';
+import { LANGUAGES, t } from '../utils/i18n';
 import { resolveDisplayName } from '../services/auth';
+import { flushOfflineCheckInQueue } from '../services/data';
+import { getOfflineQueue } from '../services/features';
 
-function getNavLinks(session) {
+function getNavLinks(session, lang) {
   if (session?.signedIn && session.role === 'resident') {
     return [
-      { to: '/', label: 'Home', end: true },
-      { to: '/resident', label: 'My Dashboard', end: true },
-      { to: '/shelters', label: 'Shelters' },
+      { to: '/', label: t(lang, 'navHome'), end: true },
+      { to: '/prepare', label: t(lang, 'navPrepare') },
+      { to: '/resident', label: t(lang, 'navResident'), end: true },
+      { to: '/shelters', label: t(lang, 'navShelters') },
+      { to: '/impact', label: t(lang, 'navImpact') },
     ];
   }
   if (session?.signedIn && session.role === 'volunteer') {
     return [
-      { to: '/', label: 'Home', end: true },
-      { to: '/volunteer', label: 'Volunteer Dashboard', end: true },
-      { to: '/shelters', label: 'Shelters' },
+      { to: '/', label: t(lang, 'navHome'), end: true },
+      { to: '/prepare', label: t(lang, 'navPrepare') },
+      { to: '/volunteer', label: t(lang, 'navVolunteer'), end: true },
+      { to: '/shelters', label: t(lang, 'navShelters') },
+      { to: '/admin', label: t(lang, 'navAdmin') },
+    ];
+  }
+  if (session?.signedIn && session.role === 'admin') {
+    return [
+      { to: '/', label: t(lang, 'navHome'), end: true },
+      { to: '/prepare', label: t(lang, 'navPrepare') },
+      { to: '/admin', label: t(lang, 'navAdmin') },
+      { to: '/shelters', label: t(lang, 'navShelters') },
+      { to: '/impact', label: t(lang, 'navImpact') },
     ];
   }
   return [
-    { to: '/', label: 'Home', end: true },
-    { to: '/resident/start', label: "I'm a resident" },
-    { to: '/volunteer/start', label: "I'm a volunteer" },
+    { to: '/', label: t(lang, 'navHome'), end: true },
+    { to: '/prepare', label: t(lang, 'navPrepare') },
+    { to: '/resident/start', label: t(lang, 'navResidentStart') },
+    { to: '/volunteer/start', label: t(lang, 'navVolunteerStart') },
+    { to: '/impact', label: t(lang, 'navImpact') },
+    { to: '/admin', label: t(lang, 'navAdmin') },
   ];
 }
 
@@ -59,18 +78,34 @@ export default function Layout({
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   );
+  const [queuedCount, setQueuedCount] = useState(() => getOfflineQueue().length);
+  const [installPrompt, setInstallPrompt] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const settingsRef = useRef(null);
 
   useEffect(() => {
-    const onOnline = () => setIsOnline(true);
+    const onOnline = () => {
+      setIsOnline(true);
+      flushOfflineCheckInQueue()
+        .then(() => setQueuedCount(getOfflineQueue().length))
+        .catch(() => {});
+    };
     const onOffline = () => setIsOnline(false);
+    const onQueueChange = (e) => setQueuedCount(Number(e.detail ?? getOfflineQueue().length));
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener('warmcheck-queue-changed', onQueueChange);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('warmcheck-queue-changed', onQueueChange);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
     };
   }, []);
 
@@ -100,7 +135,7 @@ export default function Layout({
   const cityLabel = location?.shortName || location?.displayName || 'Set US city';
   const fullCityLabel = location?.displayName || cityLabel;
   const isLight = theme === 'light';
-  const navLinks = getNavLinks(session);
+  const navLinks = getNavLinks(session, lang);
   const displayName = session?.signedIn
     ? resolveDisplayName(session.name, session.email)
     : '';
@@ -223,9 +258,9 @@ export default function Layout({
                         ) : (
                           <Sun className="h-4 w-4 text-amber-300" aria-hidden="true" />
                         )}
-                        <span>Theme</span>
+                        <span>{t(lang, 'theme')}</span>
                       </span>
-                      <span className="text-accent-text">{isLight ? 'Light' : 'Dark'}</span>
+                      <span className="text-accent-text">{isLight ? t(lang, 'lightMode') : t(lang, 'darkMode')}</span>
                     </button>
 
                     <button
@@ -236,7 +271,7 @@ export default function Layout({
                     >
                       <span className="inline-flex items-center gap-2">
                         <Type className="h-4 w-4" aria-hidden="true" />
-                        <span>Text size</span>
+                        <span>{t(lang, 'textSize')}</span>
                       </span>
                       <span className="text-accent-text">
                         {fontSizeMode === 'xlarge'
@@ -255,23 +290,48 @@ export default function Layout({
                     >
                       <span className="inline-flex items-center gap-2">
                         <Contrast className="h-4 w-4" aria-hidden="true" />
-                        <span>High contrast</span>
+                        <span>{t(lang, 'highContrast')}</span>
                       </span>
-                      <span className="text-accent-text">{highContrast ? 'On' : 'Off'}</span>
+                      <span className="text-accent-text">{highContrast ? t(lang, 'on') : t(lang, 'off')}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={onToggleLanguage}
-                      className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-bold text-ink hover:bg-surface-hover"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <Globe className="h-4 w-4" aria-hidden="true" />
-                        <span>Language</span>
+                    <div className="rounded-xl border border-edge-subtle bg-canvas p-2 space-y-1.5">
+                      <span className="inline-flex items-center gap-2 px-1 text-xs font-extrabold text-ink-muted">
+                        <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t(lang, 'languageLabel')}</span>
                       </span>
-                      <span className="text-accent-text">{lang === 'es' ? 'Español' : 'English'}</span>
-                    </button>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {LANGUAGES.map((l) => (
+                          <button
+                            key={l.code}
+                            type="button"
+                            onClick={() => onToggleLanguage(l.code)}
+                            className={`rounded-lg border px-2.5 py-1.5 text-xs font-extrabold transition ${
+                              lang === l.code
+                                ? 'border-amber-500 bg-amber-400 text-slate-950'
+                                : 'border-edge bg-surface text-ink hover:border-amber-500/70'
+                            }`}
+                          >
+                            {l.nativeLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {installPrompt && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={async () => {
+                          installPrompt.prompt();
+                          setInstallPrompt(null);
+                        }}
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-3 py-2 text-sm font-extrabold text-slate-950 hover:bg-amber-300"
+                      >
+                        <Download className="h-4 w-4" aria-hidden="true" />
+                        <span>{t(lang, 'installApp')}</span>
+                      </button>
+                    )}
 
                     {session?.signedIn && onLogout && (
                       <div className="border-t border-edge-subtle pt-1.5 mt-1">
@@ -285,7 +345,7 @@ export default function Layout({
                           className="flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-extrabold text-red-600 hover:bg-red-500/10"
                         >
                           <LogOut className="h-4 w-4" aria-hidden="true" />
-                          <span>Logout</span>
+                          <span>{t(lang, 'logout')}</span>
                         </button>
                       </div>
                     )}
@@ -336,17 +396,20 @@ export default function Layout({
 
       {/* Main Content Area */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 pb-10 sm:px-6 md:py-5 xl:px-8 xl:py-4">
-        {!isOnline && (
+        {(!isOnline || queuedCount > 0) && (
           <div
             role="status"
-            className={`mb-4 flex items-center gap-3 rounded-2xl border-2 px-4 py-3 text-base font-bold ${
+            className={`mb-4 flex flex-wrap items-center gap-3 rounded-2xl border-2 px-4 py-3 text-base font-bold ${
               isLight
                 ? 'border-amber-700 bg-amber-50 text-amber-950'
                 : 'border-amber-400 bg-amber-950/60 text-amber-100'
             }`}
           >
             <WifiOff className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span>{t(lang, 'offlineBanner')}</span>
+            <span>
+              {!isOnline ? t(lang, 'offlineBanner') : ''}
+              {queuedCount > 0 ? ` (${queuedCount} ${t(lang, 'offlineQueued')})` : ''}
+            </span>
           </div>
         )}
         {children}
