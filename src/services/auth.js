@@ -329,7 +329,12 @@ async function applySupabaseUserSession(user, fallbackProfile = {}) {
   }
 
   const profile = await fetchOrCreateProfile(user, fallbackProfile);
-  const role = profile?.role === 'volunteer' ? 'volunteer' : 'resident';
+  const role =
+    profile?.role === 'admin'
+      ? 'admin'
+      : profile?.role === 'volunteer'
+        ? 'volunteer'
+        : 'resident';
   const session = writeCachedSession({
     signedIn: true,
     userId: user.id,
@@ -338,6 +343,7 @@ async function applySupabaseUserSession(user, fallbackProfile = {}) {
     email: String(user.email || '').toLowerCase(),
     phone: String(profile?.phone || user.user_metadata?.phone || ''),
     city: String(profile?.city || user.user_metadata?.city || ''),
+    verified: role === 'admin' ? true : Boolean(profile?.verified),
   });
   emitAuthChange();
   return session;
@@ -360,7 +366,11 @@ export async function initAuthSession() {
             signedIn: true,
             userId: sbSession.user.id,
             role:
-              sbSession.user.user_metadata?.role === 'volunteer' ? 'volunteer' : 'resident',
+              sbSession.user.user_metadata?.role === 'admin'
+                ? 'admin'
+                : sbSession.user.user_metadata?.role === 'volunteer'
+                  ? 'volunteer'
+                  : 'resident',
             name: resolveDisplayName(
               sbSession.user.user_metadata?.name,
               sbSession.user.email
@@ -1292,18 +1302,178 @@ export function setVolunteerVerified(identifier, verified) {
   return val;
 }
 
-export async function signInAdmin({ name = 'City Coordinator', email = 'admin@warmcheck.local' } = {}) {
+const ADMIN_ACCOUNTS_KEY = 'warmcheck_admin_accounts_v1';
+const ADMIN_LOCKOUT_KEY = 'warmcheck_admin_lockout_v1';
+const ADMIN_MAX_ATTEMPTS = 5;
+const ADMIN_LOCKOUT_MS = 30 * 1000;
+
+function readAdminAccounts() {
+  try {
+    const raw = window.localStorage.getItem(ADMIN_ACCOUNTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeAdminAccounts(list) {
+  window.localStorage.setItem(ADMIN_ACCOUNTS_KEY, JSON.stringify(list));
+}
+
+function readAdminLockout() {
+  try {
+    const raw = window.localStorage.getItem(ADMIN_LOCKOUT_KEY);
+    return raw ? JSON.parse(raw) : { attempts: 0, lockedUntil: 0 };
+  } catch {
+    return { attempts: 0, lockedUntil: 0 };
+  }
+}
+
+function writeAdminLockout(state) {
+  try {
+    window.localStorage.setItem(ADMIN_LOCKOUT_KEY, JSON.stringify(state));
+  } catch {}
+}
+
+export function hasAdminAccount() {
+  if (isSupabaseConfigured && supabase) return true;
+  return readAdminAccounts().length > 0;
+}
+
+export async function setupFirstAdmin({ name, email, password, confirmPassword }) {
+  if (isSupabaseConfigured && supabase) {
+    throw new Error('Admin accounts are managed in Supabase Auth.');
+  }
+  if (readAdminAccounts().length > 0) {
+    throw new Error('An admin account already exists. Please sign in.');
+  }
+  const cleanName = cleanDisplayName(name) || 'City Coordinator';
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const rawPassword = String(password || '');
+  const rawConfirm = String(confirmPassword ?? '');
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (rawPassword.length < 8) {
+    throw new Error('Password must be at least 8 characters.');
+  }
+  if (rawPassword !== rawConfirm) {
+    throw new Error('Passwords do not match.');
+  }
+
+  const { saltHex, hashHex } = await createSaltedHash(rawPassword);
   const city = readSavedCityLabel() || 'Chicago, Illinois';
+  const account = {
+    id: `admin-${Date.now()}`,
+    name: cleanName,
+    email: cleanEmail,
+    city,
+    passwordSalt: saltHex,
+    passwordHash: hashHex,
+    createdAt: new Date().toISOString(),
+  };
+  writeAdminAccounts([account]);
+  writeAdminLockout({ attempts: 0, lockedUntil: 0 });
+
   const session = writeCachedSession({
     signedIn: true,
-    userId: 'admin-local',
+    userId: account.id,
     role: 'admin',
-    name: cleanDisplayName(name) || 'City Coordinator',
-    email: String(email || 'admin@warmcheck.local').trim().toLowerCase(),
-    phone: '(312) 555-0100',
-    city,
+    name: account.name,
+    email: account.email,
+    phone: '',
+    city: account.city,
     verified: true,
   });
   emitAuthChange();
   return session;
+}
+
+export async function signInAdmin({ email, password } = {}) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const rawPassword = String(password || '');
+
+  const lock = readAdminLockout();
+  if (lock.lockedUntil && Date.now() < lock.lockedUntil) {
+    const secs = Math.ceil((lock.lockedUntil - Date.now()) / 1000);
+    throw new Error(`Too many failed attempts. Please wait ${secs}s before trying again.`);
+  }
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || !rawPassword) {
+    throw new Error(INVALID_LOGIN_MESSAGE);
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password: rawPassword,
+    });
+    if (error) {
+      const nextAttempts = (lock.attempts || 0) + 1;
+      writeAdminLockout(
+        nextAttempts >= ADMIN_MAX_ATTEMPTS
+          ? { attempts: 0, lockedUntil: Date.now() + ADMIN_LOCKOUT_MS }
+          : { attempts: nextAttempts, lockedUntil: 0 }
+      );
+      throw new Error(INVALID_LOGIN_MESSAGE);
+    }
+
+    const session = await applySupabaseUserSession(data.user, {});
+    if (session.role !== 'admin') {
+      await logoutAll();
+      throw new Error('Access denied: this account does not have administrator permissions.');
+    }
+    writeAdminLockout({ attempts: 0, lockedUntil: 0 });
+    return session;
+  }
+
+  const accounts = readAdminAccounts();
+  const account = accounts.find(
+    (acc) => String(acc.email || '').trim().toLowerCase() === cleanEmail
+  );
+
+  if (!account || !account.passwordSalt || !account.passwordHash) {
+    const nextAttempts = (lock.attempts || 0) + 1;
+    writeAdminLockout(
+      nextAttempts >= ADMIN_MAX_ATTEMPTS
+        ? { attempts: 0, lockedUntil: Date.now() + ADMIN_LOCKOUT_MS }
+        : { attempts: nextAttempts, lockedUntil: 0 }
+    );
+    throw new Error(INVALID_LOGIN_MESSAGE);
+  }
+
+  const candidateHash = await derivePasswordHash(
+    rawPassword,
+    hexToBytes(account.passwordSalt)
+  );
+
+  if (!constantTimeEqualHex(candidateHash, account.passwordHash)) {
+    const nextAttempts = (lock.attempts || 0) + 1;
+    writeAdminLockout(
+      nextAttempts >= ADMIN_MAX_ATTEMPTS
+        ? { attempts: 0, lockedUntil: Date.now() + ADMIN_LOCKOUT_MS }
+        : { attempts: nextAttempts, lockedUntil: 0 }
+    );
+    throw new Error(INVALID_LOGIN_MESSAGE);
+  }
+
+  writeAdminLockout({ attempts: 0, lockedUntil: 0 });
+  const session = writeCachedSession({
+    signedIn: true,
+    userId: account.id,
+    role: 'admin',
+    name: account.name,
+    email: account.email,
+    phone: '',
+    city: account.city || readSavedCityLabel() || 'Chicago, Illinois',
+    verified: true,
+  });
+  emitAuthChange();
+  return session;
+}
+
+export async function signOutAdmin() {
+  return logoutAll();
 }

@@ -464,9 +464,6 @@ export default function VolunteerDashboard({ session, location, theme, lang = 'e
             <span>
               🔒 {t(lang, 'privacyNotice')}
             </span>
-            <Link to="/admin" className="text-accent-text underline underline-offset-2">
-              {t(lang, 'openAdminVerify')}
-            </Link>
           </div>
         )}
 
@@ -931,9 +928,9 @@ export default function VolunteerDashboard({ session, location, theme, lang = 'e
               {report.checkedIn} check-ins, {report.escalatedCount} escalated, avg response{' '}
               {report.avgResponseMinutes ? `${report.avgResponseMinutes} min` : 'pending first resolution'}.
             </p>
-            <Link to="/admin" className="inline-flex text-sm font-extrabold text-sky-link underline">
-              Open full City Admin Post-Storm Report &amp; CSV Export →
-            </Link>
+            <p className="text-xs font-bold text-ink-muted">
+              Full storm reports and CSV exports are restricted to authorized City Coordinators.
+            </p>
           </section>
         </div>
       )}

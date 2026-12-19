@@ -4,7 +4,11 @@ import {
   CheckCircle2,
   Database,
   Download,
+  Eye,
+  EyeOff,
   Flame,
+  Lock,
+  LogOut,
   MessageSquare,
   Printer,
   ShieldCheck,
@@ -14,10 +18,14 @@ import {
 } from 'lucide-react';
 import {
   getAuthSession,
+  hasAdminAccount,
   listVolunteersForAdmin,
   setVolunteerVerified,
+  setupFirstAdmin,
   signInAdmin,
+  signOutAdmin,
 } from '../services/auth';
+import { isSupabaseConfigured } from '../services/supabase';
 import { getResidents, seedSampleNeighborhood } from '../services/data';
 import {
   buildPostStormReport,
@@ -35,6 +43,18 @@ import { t } from '../utils/i18n';
 
 export default function AdminPage({ location, theme, lang = 'en' }) {
   const [session, setSession] = useState(() => getAuthSession());
+  const [adminExists, setAdminExists] = useState(() => hasAdminAccount());
+
+  // Login / First-time setup form state
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  // Admin Console state
   const [residents, setResidents] = useState([]);
   const [volunteers, setVolunteers] = useState([]);
   const [mode, setMode] = useState(() => getEmergencyMode());
@@ -67,9 +87,50 @@ export default function AdminPage({ location, theme, lang = 'en' }) {
     }
   }, [session, refreshAll]);
 
-  async function handleAdminSignIn() {
-    const next = await signInAdmin({ name: 'City Coordinator' });
-    setSession(next);
+  async function handleLoginSubmit(e) {
+    e.preventDefault();
+    setAuthError('');
+    setSubmitting(true);
+    try {
+      const next = await signInAdmin({ email, password });
+      setPassword('');
+      setSession(next);
+    } catch (err) {
+      setAuthError(err?.message || 'Email or password is incorrect.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSetupSubmit(e) {
+    e.preventDefault();
+    setAuthError('');
+    setSubmitting(true);
+    try {
+      const next = await setupFirstAdmin({
+        name,
+        email,
+        password,
+        confirmPassword,
+      });
+      setPassword('');
+      setConfirmPassword('');
+      setAdminExists(true);
+      setSession(next);
+    } catch (err) {
+      setAuthError(err?.message || 'Could not create administrator account.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleAdminLogout() {
+    const cleared = await signOutAdmin();
+    setSession(cleared);
+    setAdminExists(hasAdminAccount());
+    setStatusMsg('');
+    setResidents([]);
+    setVolunteers([]);
   }
 
   async function handleToggleVerify(vol) {
@@ -139,35 +200,162 @@ export default function AdminPage({ location, theme, lang = 'en' }) {
     URL.revokeObjectURL(url);
   }
 
+  // Protected Admin Login Gate (also blocks resident/volunteer sessions)
   if (!session?.signedIn || session.role !== 'admin') {
+    const isSetupMode = !adminExists && !isSupabaseConfigured;
     return (
-      <section className="mx-auto max-w-xl rounded-2xl border-2 border-amber-500/70 bg-surface p-6 shadow-porch sm:p-8 space-y-5">
+      <section className="mx-auto max-w-md rounded-2xl border-2 border-edge bg-surface p-6 shadow-porch sm:p-8 space-y-5">
         <div className="space-y-2">
-          <span className="inline-flex items-center gap-2 rounded-full bg-amber-400/20 px-3.5 py-1 text-sm font-bold text-accent-text">
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-            <span>City Emergency Coordinator</span>
+          <span className="inline-flex items-center gap-2 rounded-full border border-amber-500/60 bg-amber-500/15 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wide text-accent-text">
+            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Restricted Access</span>
           </span>
           <h1 className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
-            {t(lang, 'navAdmin')}
+            {isSetupMode ? 'Admin Account Setup' : 'Administrator Sign In'}
           </h1>
-          <p className="text-base text-ink-muted">
-            Verify volunteers to unlock exact addresses, toggle Winter vs. Fire Mode, inspect the
-            neighbourhood heatmap, manage resource requests, and export post-storm reports.
+          <p className="text-sm text-ink-muted">
+            {isSetupMode
+              ? 'No local administrator account exists yet. Create the first coordinator account to lock and manage this console.'
+              : 'Authorized city emergency coordinators only. Please sign in with your administrator credentials.'}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleAdminSignIn}
-          className="wc-btn flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-amber-400 px-6 py-3 text-lg font-extrabold text-slate-950 shadow-porch hover:bg-amber-300"
-        >
-          <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-          <span>{t(lang, 'enterAdminView')}</span>
-        </button>
+        {session?.signedIn && session.role !== 'admin' && (
+          <div
+            role="alert"
+            className="rounded-xl border-2 border-amber-500/70 bg-amber-500/15 px-4 py-3 text-sm font-bold text-ink"
+          >
+            Currently signed in as a <strong>{session.role}</strong>. Sign in with an administrator
+            account below to access this console.
+          </div>
+        )}
 
-        <p className="text-xs font-semibold text-ink-muted">
-          Note: Local demo admin mode operates on this device&apos;s data store. Wire to Supabase
-          admin RLS claims before public municipal deployment.
+        <form onSubmit={isSetupMode ? handleSetupSubmit : handleLoginSubmit} className="space-y-4">
+          {isSetupMode && (
+            <div>
+              <label htmlFor="admin-name" className="block text-sm font-bold text-ink">
+                Full name
+              </label>
+              <input
+                id="admin-name"
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="City Coordinator"
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas px-4 py-2.5 text-base text-ink focus:border-amber-500"
+              />
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="admin-email" className="block text-sm font-bold text-ink">
+              Email address
+            </label>
+            <input
+              id="admin-email"
+              type="email"
+              required
+              autoComplete="username"
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (authError) setAuthError('');
+              }}
+              placeholder="coordinator@city.gov"
+              className="mt-1.5 min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas px-4 py-2.5 text-base text-ink focus:border-amber-500"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="admin-password" className="block text-sm font-bold text-ink">
+              Password {isSetupMode && <span className="text-ink-muted">(8+ characters)</span>}
+            </label>
+            <div className="mt-1.5 flex items-stretch gap-2">
+              <input
+                id="admin-password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete={isSetupMode ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (authError) setAuthError('');
+                }}
+                placeholder="••••••••"
+                className="min-h-[48px] min-w-0 flex-1 rounded-xl border-2 border-edge bg-canvas px-4 py-2.5 text-base text-ink focus:border-amber-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((p) => !p)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl border-2 border-edge bg-canvas text-ink hover:bg-surface-hover"
+              >
+                {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+              </button>
+            </div>
+          </div>
+
+          {isSetupMode && (
+            <div>
+              <label htmlFor="admin-confirm-password" className="block text-sm font-bold text-ink">
+                Confirm password
+              </label>
+              <input
+                id="admin-confirm-password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  if (authError) setAuthError('');
+                }}
+                placeholder="Re-enter password"
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas px-4 py-2.5 text-base text-ink focus:border-amber-500"
+              />
+            </div>
+          )}
+
+          {authError && (
+            <p
+              role="alert"
+              className={`rounded-xl border-2 px-3.5 py-2.5 text-sm font-bold ${
+                isLight
+                  ? 'border-red-700 bg-red-50 text-red-900'
+                  : 'border-red-400/70 bg-red-950/60 text-red-100'
+              }`}
+            >
+              {authError}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="wc-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-6 py-3 text-base font-extrabold text-slate-950 shadow-porch hover:bg-amber-300 disabled:opacity-60"
+          >
+            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+            <span>
+              {submitting
+                ? 'Verifying...'
+                : isSetupMode
+                  ? 'Create Admin Account'
+                  : 'Sign in as Admin'}
+            </span>
+          </button>
+        </form>
+
+        <div className="border-t border-edge-subtle pt-3 text-center">
+          <Link to="/" className="text-sm font-bold text-ink-muted hover:text-ink underline">
+            ← Return to Home
+          </Link>
+        </div>
+
+        <p className="text-[11px] text-ink-muted">
+          {isSupabaseConfigured
+            ? 'Authenticated via Supabase Auth (requires role = "admin" in profiles).'
+            : 'Local mode stores your password as a salted PBKDF2-SHA256 hash with a 5-attempt lockout. Enable Supabase Auth + RLS for production multi-device security.'}
         </p>
       </section>
     );
@@ -180,7 +368,7 @@ export default function AdminPage({ location, theme, lang = 'en' }) {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-3 py-0.5 text-xs font-extrabold text-slate-950">
-              City Admin · {cityLabel}
+              City Admin · {session.name} · {cityLabel}
             </span>
             <h1 className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
               {t(lang, 'cityAdminTitle')}
@@ -212,6 +400,15 @@ export default function AdminPage({ location, theme, lang = 'en' }) {
             >
               Open pitch slide
             </Link>
+
+            <button
+              type="button"
+              onClick={handleAdminLogout}
+              className="wc-btn inline-flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-red-500/60 bg-canvas px-4 py-2 text-sm font-extrabold text-red-500 hover:bg-red-500/10"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span>{t(lang, 'logout')}</span>
+            </button>
           </div>
         </div>
 
@@ -397,7 +594,7 @@ export default function AdminPage({ location, theme, lang = 'en' }) {
 
             {volunteers.length === 0 ? (
               <p className="rounded-xl border border-edge-subtle bg-canvas p-4 text-sm font-bold text-ink-muted">
-                No local volunteer accounts registered yet. Sign up as a volunteer to approve them here.
+                No local volunteer accounts registered yet.
               </p>
             ) : (
               <ul className="space-y-2.5">
