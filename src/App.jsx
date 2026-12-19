@@ -12,6 +12,7 @@ import VolunteerAuthPage from './pages/VolunteerAuthPage';
 import SheltersPage from './pages/SheltersPage';
 import ImpactPage from './pages/ImpactPage';
 import AdminPage from './pages/AdminPage';
+import NotFoundPage from './pages/NotFoundPage';
 import { normalizeLang } from './utils/i18n';
 import {
   getAuthSession,
@@ -418,7 +419,7 @@ function AppShell() {
           element={<SheltersPage location={effectiveLocation} theme={theme} lang={lang} />}
         />
 
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFoundPage theme={theme} lang={lang} />} />
       </Routes>
     </Layout>
   );
