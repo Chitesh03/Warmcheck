@@ -80,11 +80,7 @@ export default function VolunteerAuthPanel({
         password: loginPassword,
       });
       setLoginPassword('');
-      if (!nextSession.phone) {
-        setPendingSession(nextSession);
-      } else {
-        onAuthenticated?.(nextSession);
-      }
+      onAuthenticated?.(nextSession);
     } catch (err) {
       setFormError(err?.message || 'Email or password is incorrect.');
     } finally {

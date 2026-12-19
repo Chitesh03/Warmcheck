@@ -11,12 +11,10 @@ import VolunteerPage from './pages/VolunteerPage';
 import VolunteerAuthPage from './pages/VolunteerAuthPage';
 import SheltersPage from './pages/SheltersPage';
 import {
-  formatUSPhoneInput,
   getAuthSession,
   initAuthSession,
   logoutAll,
   subscribeAuthChange,
-  updateCurrentUserPhone,
 } from './services/auth';
 import {
   getFontSizeMode,
@@ -75,69 +73,6 @@ function RedirectWithToast({ to, message, onNotify }) {
   return <Navigate to={to} replace />;
 }
 
-function MissingPhoneGate() {
-  const [phoneInput, setPhoneInput] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  async function handleSave(e) {
-    e.preventDefault();
-    setError('');
-    setSaving(true);
-    try {
-      await updateCurrentUserPhone(phoneInput);
-    } catch (err) {
-      setError(err?.message || 'Enter a valid US phone number');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div className="mx-auto w-full max-w-lg rounded-2xl border-2 border-amber-500 bg-surface p-6 shadow-porch">
-      <h1 className="font-display text-2xl font-extrabold text-ink">
-        Add your US phone number
-      </h1>
-      <p className="mt-1 text-base text-ink-muted">
-        Used only so volunteers can reach you in an emergency.
-      </p>
-      <form onSubmit={handleSave} noValidate className="mt-4 space-y-4">
-        <div>
-          <label htmlFor="gate-phone" className="block text-base font-bold text-ink">
-            Phone number <span className="text-red-600">*</span>
-          </label>
-          <input
-            id="gate-phone"
-            type="tel"
-            required
-            value={phoneInput}
-            onChange={(e) => {
-              setPhoneInput(formatUSPhoneInput(e.target.value));
-              if (error) setError('');
-            }}
-            placeholder="(555) 123-4567"
-            className={`mt-1.5 min-h-[48px] w-full rounded-xl border-2 bg-canvas px-4 py-2.5 text-base text-ink ${
-              error ? 'border-red-600' : 'border-edge focus:border-amber-500'
-            }`}
-          />
-          {error && (
-            <p role="alert" className="mt-1.5 text-sm font-bold text-red-600">
-              {error}
-            </p>
-          )}
-        </div>
-        <button
-          type="submit"
-          disabled={saving}
-          className="wc-btn flex min-h-[52px] w-full items-center justify-center rounded-xl bg-amber-400 px-6 py-3 text-lg font-extrabold text-slate-950 hover:bg-amber-300"
-        >
-          {saving ? 'Saving...' : 'Save phone number & continue'}
-        </button>
-      </form>
-    </div>
-  );
-}
-
 function RequireRole({ allowedRole, session, onRedirect, children }) {
   const liveSession = getAuthSession();
   const active = liveSession.signedIn ? liveSession : session;
@@ -159,10 +94,6 @@ function RequireRole({ allowedRole, session, onRedirect, children }) {
         ? 'That page is for volunteers only.'
         : 'That page is for residents only.';
     return <RedirectWithToast to={dest} message={message} onNotify={onRedirect} />;
-  }
-
-  if (!active.phone) {
-    return <MissingPhoneGate />;
   }
 
   return children;

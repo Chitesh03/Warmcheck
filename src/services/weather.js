@@ -583,3 +583,78 @@ export async function fetchLocalNews(location) {
     fetchedAt: payload?.fetchedAt || new Date().toISOString(),
   };
 }
+
+function buildAddressCandidates(rawAddress, cityHint = '') {
+  const cleaned = String(rawAddress || '')
+    .replace(/\b(?:apt|apartment|unit|ste|suite|fl|floor|rm|room)\s*#?\s*[a-z0-9-]+/gi, '')
+    .replace(/#\s*[a-z0-9-]+/gi, '')
+    .replace(/\s*,\s*,/g, ',')
+    .replace(/^,\s*|,\s*$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned) return [];
+
+  const hint = String(cityHint || '').trim();
+  const hintCity = hint.split(',')[0].trim().toLowerCase();
+  const hasHint = hintCity && cleaned.toLowerCase().includes(hintCity);
+  const withHint = !hasHint && hint ? `${cleaned}, ${hint}` : cleaned;
+
+  const candidates = [withHint];
+  if (withHint !== cleaned) {
+    candidates.push(cleaned);
+  }
+
+  // Handle intersections written with commas or "and", e.g. "Central Ave, 66th Street, New York"
+  const parts = withHint
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length >= 2) {
+    const intersection =
+      parts.length >= 3
+        ? `${parts[0]} & ${parts[1]}, ${parts.slice(2).join(', ')}`
+        : `${parts[0]} & ${parts[1]}`;
+    candidates.push(intersection);
+  }
+
+  return [...new Set(candidates)];
+}
+
+export async function geocodeUSAddress(addressQuery, cityHint = '') {
+  const candidates = buildAddressCandidates(addressQuery, cityHint);
+  for (const candidate of candidates) {
+    try {
+      const params = new URLSearchParams({
+        q: candidate,
+        format: 'jsonv2',
+        countrycodes: 'us',
+        addressdetails: '1',
+        limit: '3',
+      });
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+        {
+          headers: { Accept: 'application/json' },
+        }
+      );
+      if (!response.ok) continue;
+      const results = await response.json();
+      if (Array.isArray(results) && results.length > 0) {
+        const hit = results[0];
+        const lat = Number(hit.lat);
+        const lng = Number(hit.lon);
+        if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+          return {
+            lat: Number(lat.toFixed(6)),
+            lng: Number(lng.toFixed(6)),
+            displayName: String(hit.display_name || candidate),
+          };
+        }
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}

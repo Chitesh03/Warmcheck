@@ -40,7 +40,7 @@ import {
   formatAndValidateUSPhone,
   formatUSPhoneInput,
 } from '../services/auth';
-import { verifyUSLocation } from '../services/weather';
+import { geocodeUSAddress, verifyUSLocation } from '../services/weather';
 import {
   formatLocationDateTime,
   getCheckInTimeStatus,
@@ -180,6 +180,8 @@ export default function ResidentPage({ location, theme }) {
   const [otherHelpText, setOtherHelpText] = useState('');
   const [helpAddress, setHelpAddress] = useState('');
   const [exactCoords, setExactCoords] = useState(null);
+  const [coordsSource, setCoordsSource] = useState(null);
+  const [addressLookupLoading, setAddressLookupLoading] = useState(false);
   const [geoLoading, setGeoLoading] = useState(false);
   const [geoError, setGeoError] = useState('');
   const [helpDialogError, setHelpDialogError] = useState('');
@@ -266,8 +268,10 @@ export default function ResidentPage({ location, theme }) {
       typeof resident.helpRequest.lng === 'number'
     ) {
       setExactCoords({ lat: resident.helpRequest.lat, lng: resident.helpRequest.lng });
+      setCoordsSource(resident?.helpRequest?.address ? 'address' : 'pin');
     } else {
       setExactCoords(null);
+      setCoordsSource(null);
     }
     setGeoError('');
     setHelpDialogError('');
@@ -316,6 +320,7 @@ export default function ResidentPage({ location, theme }) {
           const exactLng = position.coords.longitude;
           await verifyUSLocation(exactLat, exactLng);
           setExactCoords({ lat: exactLat, lng: exactLng });
+          setCoordsSource('gps');
           setGeoError('');
         } catch (error) {
           if (error?.code === 'OUTSIDE_US') {
@@ -339,6 +344,36 @@ export default function ResidentPage({ location, theme }) {
     );
   }
 
+  async function handleLookupHelpAddress() {
+    const trimmed = helpAddress.trim();
+    if (!trimmed) {
+      setGeoError('Enter a street address or intersection first.');
+      return null;
+    }
+    setGeoError('');
+    setHelpDialogError('');
+    setAddressLookupLoading(true);
+    try {
+      const cityHint = resident?.city || location?.displayName || location?.shortName || '';
+      const found = await geocodeUSAddress(trimmed, cityHint);
+      if (!found) {
+        setGeoError(
+          'Could not find that exact street on the map. Tap or drag the pin on the map, or use your current location.'
+        );
+        return null;
+      }
+      const nextCoords = { lat: found.lat, lng: found.lng };
+      setExactCoords(nextCoords);
+      setCoordsSource('address');
+      return nextCoords;
+    } catch {
+      setGeoError('Address lookup failed. Please tap or drag the pin on the map.');
+      return null;
+    } finally {
+      setAddressLookupLoading(false);
+    }
+  }
+
   async function submitHelpRequest(useExactLocation) {
     if (!resident) return;
     setHelpDialogError('');
@@ -346,11 +381,27 @@ export default function ResidentPage({ location, theme }) {
     setCheckingIn(true);
 
     try {
+      let resolvedExact = useExactLocation ? exactCoords : null;
+      if (useExactLocation && !resolvedExact && helpAddress.trim()) {
+        const cityHint = resident?.city || location?.displayName || location?.shortName || '';
+        const geocoded = await geocodeUSAddress(helpAddress.trim(), cityHint);
+        if (geocoded) {
+          resolvedExact = { lat: geocoded.lat, lng: geocoded.lng };
+          setExactCoords(resolvedExact);
+        } else {
+          setGeoError(
+            'Could not match that exact street address. Please tap/drag the pin on the map or tap "Send with approximate location" below.'
+          );
+          setCheckingIn(false);
+          return;
+        }
+      }
+
       const updated = await submitCheckIn(resident.id, 'needs_help', {
         choices: selectedHelpChoices,
         otherText: selectedHelpChoices.includes('Something else') ? otherHelpText.trim() : '',
         address: helpAddress.trim(),
-        exactLocation: useExactLocation ? exactCoords : null,
+        exactLocation: resolvedExact,
       });
       setResident(updated);
       setHelpDialogOpen(false);
@@ -890,7 +941,7 @@ export default function ResidentPage({ location, theme }) {
             className={`mt-5 space-y-3 rounded-xl border-2 p-4 ${
               isLight
                 ? 'border-red-700 bg-white text-red-950'
-                : 'border-red-400 bg-night-950/90 text-slate-100'
+                : 'border-red-400 bg-canvas/90 text-slate-100'
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1510,6 +1561,44 @@ export default function ResidentPage({ location, theme }) {
                   </p>
                 )}
 
+                {/* Street address or intersection + Find on map */}
+                <div>
+                  <label htmlFor="help-address" className="block text-base font-bold text-ink">
+                    Street address or intersection (optional)
+                  </label>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      id="help-address"
+                      type="text"
+                      maxLength={160}
+                      value={helpAddress}
+                      onChange={(e) => {
+                        setHelpAddress(e.target.value);
+                        if (coordsSource === 'address') {
+                          setExactCoords(null);
+                          setCoordsSource(null);
+                        }
+                        if (geoError) setGeoError('');
+                      }}
+                      placeholder="e.g. Central Ave & 66th Street, New York"
+                      className="min-h-[48px] min-w-0 flex-1 rounded-xl border-2 border-edge bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={addressLookupLoading || !helpAddress.trim()}
+                      onClick={handleLookupHelpAddress}
+                      className="wc-btn inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-amber-500 bg-surface px-4 py-2.5 text-base font-extrabold text-ink hover:bg-surface-hover disabled:opacity-50"
+                    >
+                      {addressLookupLoading ? (
+                        <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+                      ) : (
+                        <MapPin className="h-4 w-4 shrink-0 text-accent-text" aria-hidden="true" />
+                      )}
+                      <span>{addressLookupLoading ? 'Finding...' : 'Find on map'}</span>
+                    </button>
+                  </div>
+                </div>
+
                 {/* Draggable pin map */}
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1531,23 +1620,11 @@ export default function ResidentPage({ location, theme }) {
                     initialLat={resident.lat || location.lat}
                     initialLng={resident.lng || location.lng}
                     exactCoords={exactCoords}
-                    onSelectCoords={(coords) => setExactCoords(coords)}
-                  />
-                </div>
-
-                {/* Street address or apartment number */}
-                <div>
-                  <label htmlFor="help-address" className="block text-base font-bold text-ink">
-                    Street address or apartment number (optional)
-                  </label>
-                  <input
-                    id="help-address"
-                    type="text"
-                    maxLength={160}
-                    value={helpAddress}
-                    onChange={(e) => setHelpAddress(e.target.value)}
-                    placeholder="e.g. 412 W Maple St, Apt 3B"
-                    className="mt-2 min-h-[48px] w-full rounded-xl border-2 border-edge bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:border-amber-500"
+                    onSelectCoords={(coords) => {
+                      setExactCoords(coords);
+                      setCoordsSource('pin');
+                      if (geoError) setGeoError('');
+                    }}
                   />
                 </div>
 
@@ -1574,6 +1651,27 @@ export default function ResidentPage({ location, theme }) {
                     >
                       {checkingIn ? 'Saving...' : 'Send request (exact location)'}
                     </button>
+                  ) : helpAddress.trim() ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={checkingIn || addressLookupLoading}
+                        onClick={() => submitHelpRequest(true)}
+                        className="wc-btn flex min-h-[56px] w-full items-center justify-center rounded-xl bg-red-600 px-6 py-3.5 text-lg font-extrabold text-white hover:bg-red-500 disabled:opacity-60"
+                      >
+                        {checkingIn ? 'Finding exact spot & sending...' : 'Find address & send (exact location)'}
+                      </button>
+                      {geoError && (
+                        <button
+                          type="button"
+                          disabled={checkingIn}
+                          onClick={() => submitHelpRequest(false)}
+                          className="wc-btn flex min-h-[48px] w-full items-center justify-center rounded-xl border-2 border-edge bg-surface px-4 py-2.5 text-base font-bold text-ink hover:bg-surface-hover disabled:opacity-60"
+                        >
+                          Send anyway with approximate location
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <button
                       type="button"
