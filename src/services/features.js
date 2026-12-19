@@ -1,5 +1,4 @@
 const KEYS = {
-  QUIZ: 'warmcheck_readiness_quiz_v1',
   CHECKLIST: 'warmcheck_readiness_checklist_v1',
   RESOURCES: 'warmcheck_resource_requests_v1',
   OFFLINE_QUEUE: 'warmcheck_offline_queue_v1',
@@ -29,140 +28,27 @@ function writeJson(key, value) {
   }
 }
 
-// ---------- Readiness Quiz & Personal Checklist ----------
+// ---------- Personal Readiness Checklist ----------
 
-export const QUIZ_QUESTIONS = [
-  {
-    id: 'heating',
-    question: 'What is your primary home heating source?',
-    options: [
-      { value: 'electric', label: 'Electric heat / heat pump' },
-      { value: 'gas', label: 'Natural gas / furnace' },
-      { value: 'wood', label: 'Wood stove / fireplace / space heater' },
-      { value: 'none', label: 'Unreliable or no working heat' },
-    ],
-  },
-  {
-    id: 'medical',
-    question: 'Does anyone in your home depend on powered medical devices or daily meds?',
-    options: [
-      { value: 'oxygen', label: 'Yes — oxygen concentrator / CPAP / dialysis' },
-      { value: 'meds', label: 'Yes — refrigerated or critical daily medication' },
-      { value: 'none', label: 'No powered medical devices' },
-    ],
-  },
-  {
-    id: 'pets',
-    question: 'Do you have pets or service animals in your home?',
-    options: [
-      { value: 'yes', label: 'Yes' },
-      { value: 'no', label: 'No' },
-    ],
-  },
-  {
-    id: 'living',
-    question: 'Do you live alone or have limited mobility?',
-    options: [
-      { value: 'alone_limited', label: 'Live alone & may need help moving/evacuating' },
-      { value: 'alone', label: 'Live alone' },
-      { value: 'with_others', label: 'Live with family / roommates' },
-    ],
-  },
-  {
-    id: 'transport',
-    question: 'If asked to evacuate or go to a warming centre, do you have a ride?',
-    options: [
-      { value: 'car', label: 'Yes — reliable vehicle' },
-      { value: 'transit', label: 'Public transit only' },
-      { value: 'no_ride', label: 'No — I would need a volunteer ride' },
-    ],
-  },
-  {
-    id: 'hazard',
-    question: 'Which local hazards are most likely in your area?',
-    options: [
-      { value: 'winter', label: 'Severe snow / freezing cold snaps' },
-      { value: 'fire', label: 'Wildfires / smoke & evacuations' },
-      { value: 'both', label: 'Both winter storms and wildfires' },
-    ],
-  },
+export const READINESS_CHECKLIST_ITEMS = [
+  { id: 'water', category: 'Essentials', label: 'Store 3 gallons of drinking water per person (3-day supply)', priority: 'high' },
+  { id: 'food', category: 'Essentials', label: 'Stock 3 days of non-perishable food + manual can opener', priority: 'high' },
+  { id: 'flashlight', category: 'Power & Light', label: 'Keep flashlight, lanterns, and extra batteries accessible', priority: 'high' },
+  { id: 'phone_bank', category: 'Power & Light', label: 'Fully charge phones and portable battery bank before alerts', priority: 'high' },
+  { id: 'buddies', category: 'Community', label: 'Save 2 neighbor buddies in your WarmCheck profile', priority: 'high' },
+  { id: 'sms_code', category: 'Community', label: 'Practice SMS check-in replies ("OK" / "HELP") in case data drops', priority: 'medium' },
+  { id: 'blankets', category: 'Warmth', label: 'Keep thermal blankets, sleeping bags, and warm layers in one room', priority: 'high' },
+  { id: 'drafts', category: 'Warmth', label: 'Seal window drafts with towels/weatherstripping and pick one interior room', priority: 'medium' },
+  { id: 'co_alarm', category: 'Safety', label: 'Test battery-backed carbon monoxide (CO) and smoke detectors', priority: 'high' },
+  { id: 'heater_clearance', category: 'Safety', label: 'Keep space heaters 3 ft from curtains/bedding; never use a stove for heat', priority: 'high' },
+  { id: 'oxygen_backup', category: 'Medical', label: 'Keep backup oxygen tanks or battery pack charged; flag "Oxygen machine" in WarmCheck', priority: 'critical' },
+  { id: 'meds_7day', category: 'Medical', label: 'Set aside a 7-day supply of critical medications + printed dosage list', priority: 'critical' },
+  { id: 'pet_go_bag', category: 'Pets', label: 'Pack 3 days of pet food, water bowl, leash, carrier, and vaccination card', priority: 'high' },
+  { id: 'shelter_plan', category: 'Evacuation', label: 'Pin the nearest accessible warming centre & confirm volunteer ride contact', priority: 'high' },
+  { id: 'pipes', category: 'Home', label: 'Know where your main water shutoff is; drip faucets below 20°F', priority: 'medium' },
+  { id: 'go_bag', category: 'Fire Ready', label: 'Prepare a 10-minute grab-and-go bag (IDs, cash, N95 masks, meds)', priority: 'critical' },
+  { id: 'fire_mode_plan', category: 'Fire Ready', label: 'Identify 2 evacuation exits and practice Fire Mode (Evacuated / Still here / Need ride)', priority: 'high' },
 ];
-
-export function generateChecklistFromQuiz(answers = {}) {
-  const items = [
-    { id: 'water', category: 'Essentials', label: 'Store 3 gallons of drinking water per person (3-day supply)', priority: 'high' },
-    { id: 'food', category: 'Essentials', label: 'Stock 3 days of non-perishable food + manual can opener', priority: 'high' },
-    { id: 'flashlight', category: 'Power & Light', label: 'Keep flashlight, lanterns, and extra batteries accessible', priority: 'high' },
-    { id: 'phone_bank', category: 'Power & Light', label: 'Fully charge phones and portable battery bank before alerts', priority: 'high' },
-    { id: 'buddies', category: 'Community', label: 'Save 2 neighbor buddies in your WarmCheck profile', priority: 'high' },
-    { id: 'sms_code', category: 'Community', label: 'Practice SMS check-in replies ("OK" / "HELP") in case data drops', priority: 'medium' },
-  ];
-
-  if (answers.heating === 'electric' || answers.heating === 'none') {
-    items.push(
-      { id: 'blankets', category: 'Warmth', label: 'Keep thermal blankets, sleeping bags, and warm layers in one room', priority: 'high' },
-      { id: 'drafts', category: 'Warmth', label: 'Seal window drafts with towels/weatherstripping and pick one interior room', priority: 'medium' }
-    );
-  }
-  if (answers.heating === 'gas' || answers.heating === 'wood') {
-    items.push(
-      { id: 'co_alarm', category: 'Safety', label: 'Test battery-backed carbon monoxide (CO) and smoke detectors', priority: 'high' },
-      { id: 'heater_clearance', category: 'Safety', label: 'Keep space heaters 3 ft from curtains/bedding; never use a stove for heat', priority: 'high' }
-    );
-  }
-  if (answers.medical === 'oxygen') {
-    items.push(
-      { id: 'oxygen_backup', category: 'Medical', label: 'Keep backup oxygen tanks or battery pack charged; flag "Oxygen machine" in WarmCheck', priority: 'critical' },
-      { id: 'utility_priority', category: 'Medical', label: 'Register medical baseline priority with your electric utility company', priority: 'high' }
-    );
-  }
-  if (answers.medical === 'meds') {
-    items.push(
-      { id: 'meds_7day', category: 'Medical', label: 'Set aside a 7-day supply of critical medications + printed dosage list', priority: 'critical' },
-      { id: 'cooler_pack', category: 'Medical', label: 'Keep insulated cooler + ice packs ready for refrigerated medication', priority: 'high' }
-    );
-  }
-  if (answers.pets === 'yes') {
-    items.push(
-      { id: 'pet_go_bag', category: 'Pets', label: 'Pack 3 days of pet food, water bowl, leash, carrier, and vaccination card', priority: 'high' },
-      { id: 'pet_flag', category: 'Pets', label: 'Enable the Pets flag in your WarmCheck profile for pet-friendly shelter routing', priority: 'medium' }
-    );
-  }
-  if (answers.living === 'alone_limited' || answers.living === 'alone') {
-    items.push(
-      { id: 'senior_mode', category: 'Accessibility', label: 'Bookmark WarmCheck Senior Mode & test Voice check-in ("Press 1 if OK")', priority: 'high' }
-    );
-  }
-  if (answers.transport === 'no_ride' || answers.transport === 'transit') {
-    items.push(
-      { id: 'shelter_plan', category: 'Evacuation', label: 'Pin the nearest accessible warming centre & confirm volunteer ride contact', priority: 'high' }
-    );
-  }
-  if (answers.hazard === 'winter' || answers.hazard === 'both') {
-    items.push(
-      { id: 'pipes', category: 'Home', label: 'Know where your main water shutoff is; drip faucets below 20°F', priority: 'medium' },
-      { id: 'ice_melt', category: 'Home', label: 'Store rock salt/sand and keep clear path for volunteers if needed', priority: 'medium' }
-    );
-  }
-  if (answers.hazard === 'fire' || answers.hazard === 'both') {
-    items.push(
-      { id: 'go_bag', category: 'Fire Ready', label: 'Prepare a 10-minute grab-and-go bag (IDs, cash, N95 masks, meds)', priority: 'critical' },
-      { id: 'fire_mode_plan', category: 'Fire Ready', label: 'Identify 2 evacuation exits and practice Fire Mode (Evacuated / Still here / Need ride)', priority: 'high' }
-    );
-  }
-
-  return items;
-}
-
-export function getSavedQuiz() {
-  return readJson(KEYS.QUIZ, null);
-}
-
-export function saveQuiz(answers) {
-  const payload = { answers, completedAt: new Date().toISOString() };
-  writeJson(KEYS.QUIZ, payload);
-  return payload;
-}
 
 export function getChecklistState() {
   return readJson(KEYS.CHECKLIST, {});

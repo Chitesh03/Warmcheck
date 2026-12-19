@@ -310,10 +310,14 @@ export default function VolunteerDashboard({ session, location, theme, lang = 'e
 
   async function handleClaimCase(resident) {
     setBusyId(resident.id);
+    setLoadError('');
     try {
       await claimCaseForVolunteer(resident.id, resolveDisplayName(session?.name, session?.email));
       await recordVolunteerCaseMetric(volunteerKey, 'claim', resident);
+      setBannerMsg(`Claimed ${resident.name}.`);
       await loadResidents();
+    } catch (err) {
+      setLoadError(err?.message || 'Could not claim case.');
     } finally {
       setBusyId('');
     }
@@ -321,10 +325,14 @@ export default function VolunteerDashboard({ session, location, theme, lang = 'e
 
   async function handleContacted(resident) {
     setBusyId(resident.id);
+    setLoadError('');
     try {
       await markCaseContacted(resident.id);
       await recordVolunteerCaseMetric(volunteerKey, 'contact', resident);
+      setBannerMsg(`Marked ${resident.name} contacted.`);
       await loadResidents();
+    } catch (err) {
+      setLoadError(err?.message || 'Could not update case status.');
     } finally {
       setBusyId('');
     }
@@ -332,10 +340,14 @@ export default function VolunteerDashboard({ session, location, theme, lang = 'e
 
   async function handleResolved(resident) {
     setBusyId(resident.id);
+    setLoadError('');
     try {
       await markCaseResolved(resident.id, resolveDisplayName(session?.name, session?.email));
       await recordVolunteerCaseMetric(volunteerKey, 'resolve', resident);
+      setBannerMsg(`Resolved ${resident.name} — badge & streak stats updated!`);
       await loadResidents();
+    } catch (err) {
+      setLoadError(err?.message || 'Could not resolve case.');
     } finally {
       setBusyId('');
     }

@@ -44,6 +44,7 @@ export default function SmsSimulatorModal({ open, onClose, residentPhone = '(312
       const isStill = /\bSTILL\b/.test(upper);
       const isRide = /\bRIDE\b/.test(upper);
       const fallbackData = {
+        receivedBody: bodyText,
         action: isOk ? 'ok' : isEvac || isStill ? 'fire' : 'help',
         status: isOk ? 'safe' : isEvac ? 'safe' : isStill ? 'due' : 'needs_help',
         fireStatus: isEvac ? 'evacuated' : isStill ? 'still_here' : isRide ? 'need_ride' : null,

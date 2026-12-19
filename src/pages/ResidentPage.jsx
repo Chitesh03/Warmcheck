@@ -586,7 +586,20 @@ export default function ResidentPage({ location, theme, lang = 'en' }) {
     try {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         queueOfflineCheckIn(resident.id, 'ok');
+        const nextIso = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+        setResident((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'safe',
+                lastCheckInAt: new Date().toISOString(),
+                nextCheckInAt: nextIso,
+                helpRequest: null,
+              }
+            : prev
+        );
         setFeatureBanner('Offline: Check-in saved locally & queued to sync when online.');
+        return;
       }
       const updated = await submitCheckIn(resident.id, 'ok');
       setResident(updated);
@@ -605,40 +618,55 @@ export default function ResidentPage({ location, theme, lang = 'en' }) {
 
   async function handleToggleSelfCheck(enabled) {
     if (!resident) return;
-    const updated = await updateResidentExtendedFields(resident.id, {
-      selfCheckEnabled: Boolean(enabled),
-    });
-    if (updated) {
-      setResident(updated);
-      setFeatureBanner(
-        enabled
-          ? 'Self-check mode ON — phone movement will auto check you in safe.'
-          : 'Self-check mode turned off.'
-      );
+    setActionError('');
+    try {
+      const updated = await updateResidentExtendedFields(resident.id, {
+        selfCheckEnabled: Boolean(enabled),
+      });
+      if (updated) {
+        setResident(updated);
+        setFeatureBanner(
+          enabled
+            ? 'Self-check mode ON — phone movement will auto check you in safe.'
+            : 'Self-check mode turned off.'
+        );
+      }
+    } catch (err) {
+      setActionError(err?.message || 'Could not update self-check mode.');
     }
   }
 
   async function handleSimulateMovement() {
     if (!resident) return;
-    const updated = await recordSelfCheckMovement(resident.id, true);
-    if (updated) {
-      setResident(updated);
-      setFeatureBanner('Movement detected (simulated) — auto-checked in SAFE.');
+    setActionError('');
+    try {
+      const updated = await recordSelfCheckMovement(resident.id, true);
+      if (updated) {
+        setResident(updated);
+        setFeatureBanner('Movement detected (simulated) — auto-checked in SAFE.');
+      }
+    } catch (err) {
+      setActionError(err?.message || 'Could not record movement.');
     }
   }
 
   async function handleFireStatus(nextFire) {
     if (!resident) return;
-    const updated = await updateFireStatus(resident.id, nextFire);
-    if (updated) {
-      setResident(updated);
-      setFeatureBanner(
-        nextFire === 'evacuated'
-          ? '🔥 Fire Mode: Marked EVACUATED.'
-          : nextFire === 'still_here'
-            ? '🔥 Fire Mode: Marked STILL HERE. Volunteers are watching.'
-            : '🔥 Fire Mode: Ride request sent to verified volunteers!'
-      );
+    setActionError('');
+    try {
+      const updated = await updateFireStatus(resident.id, nextFire);
+      if (updated) {
+        setResident(updated);
+        setFeatureBanner(
+          nextFire === 'evacuated'
+            ? '🔥 Fire Mode: Marked EVACUATED.'
+            : nextFire === 'still_here'
+              ? '🔥 Fire Mode: Marked STILL HERE. Volunteers are watching.'
+              : '🔥 Fire Mode: Ride request sent to verified volunteers!'
+        );
+      }
+    } catch (err) {
+      setActionError(err?.message || 'Could not update Fire Mode status.');
     }
   }
 
@@ -674,16 +702,22 @@ export default function ResidentPage({ location, theme, lang = 'en' }) {
 
   async function handleApplySms(data) {
     if (!resident || !data) return;
-    if (data.action === 'ok') {
-      await handleOkCheckIn();
-    } else if (data.fireStatus) {
-      await handleFireStatus(data.fireStatus);
-    } else if (data.action === 'help') {
-      const updated = await submitCheckIn(resident.id, 'needs_help', {
-        choices: data.choices?.length ? data.choices : ['Something else'],
-        otherText: `SMS check-in: ${data.receivedBody || ''}`.trim(),
-      });
-      setResident(updated);
+    setActionError('');
+    try {
+      if (data.action === 'ok') {
+        await handleOkCheckIn();
+      } else if (data.fireStatus) {
+        await handleFireStatus(data.fireStatus);
+      } else if (data.action === 'help') {
+        const updated = await submitCheckIn(resident.id, 'needs_help', {
+          choices: data.choices?.length ? data.choices : ['Something else'],
+          otherText: `SMS check-in: ${data.receivedBody || ''}`.trim(),
+        });
+        setResident(updated);
+        setFeatureBanner('SMS help request logged for volunteer follow-up.');
+      }
+    } catch (err) {
+      setActionError(err?.message || 'Could not apply SMS check-in.');
     }
   }
 
@@ -711,12 +745,18 @@ export default function ResidentPage({ location, theme, lang = 'en' }) {
 
   async function handleDebriefSubmit(reachedInTime) {
     if (!resident) return;
-    const updated = await saveEmergencyDebrief(resident.id, {
-      reachedInTime,
-      note: debriefNote,
-    });
-    setResident(updated);
-    setDebriefNote('');
+    setActionError('');
+    try {
+      const updated = await saveEmergencyDebrief(resident.id, {
+        reachedInTime,
+        note: debriefNote,
+      });
+      setResident(updated);
+      setDebriefNote('');
+      setFeatureBanner('Thank you — your feedback was saved.');
+    } catch (err) {
+      setActionError(err?.message || 'Could not save feedback.');
+    }
   }
 
   if (loading) {

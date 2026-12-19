@@ -40,7 +40,7 @@
       "name": "Readiness Checklist",
       "short_name": "Prepare",
       "url": "/prepare",
-      "description": "Take the readiness quiz and view your checklist"
+      "description": "View your offline readiness checklist"
     }
   ]
 }

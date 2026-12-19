@@ -67,7 +67,7 @@ export default function ImpactPage({ location, theme, lang = 'en' }) {
       title: 'WarmCheck: Prepare · Manage · Respond · Trust',
       body: 'One offline-ready community network designed for seniors, families, volunteers, and city coordinators across winter storms and wildfire evacuations.',
       cards: [
-        { stat: '🟦 Prepare', label: 'Readiness quiz → personal checklist, 8-day forecast, live radar, NWS alerts & warming centres map' },
+        { stat: '🟦 Prepare', label: 'Personal readiness checklist, 8-day forecast, live radar, NWS alerts & warming centres map' },
         { stat: '🟨 Manage', label: '1-tap OK/Help, needs tags, pets & oxygen priority, buddy pings, Senior/Voice/SMS modes, 4 languages' },
         { stat: '🟥 Respond', label: 'Priority queue, 2 km filters, 5-stop route planner, heatmap, Fire mode, resources & post-storm reports' },
       ],
