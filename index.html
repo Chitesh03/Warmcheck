@@ -1,38 +1,41 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>WarmCheck — Winter Check-In &amp; Community Care</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
-      rel="stylesheet"
-    />
-    <script>
-      try {
-        var t = localStorage.getItem('warmcheck_theme_v1');
-        document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
-        var fontMode = localStorage.getItem('warmcheck_font_size_mode_v1');
-        if (fontMode === 'xlarge') {
-          document.documentElement.classList.add('xl-text');
-        } else if (
-          fontMode === 'large' ||
-          localStorage.getItem('warmcheck_larger_text_v1') === 'true'
-        ) {
-          document.documentElement.classList.add('larger-text');
-        }
-        if (localStorage.getItem('warmcheck_high_contrast_v1') === 'true') {
-          document.documentElement.setAttribute('data-contrast', 'high');
-        }
-      } catch (e) {
-        document.documentElement.setAttribute('data-theme', 'light');
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WarmCheck — Winter Check-In &amp; Community Care</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet" />
+  <script>
+    try {
+      var t = localStorage.getItem('warmcheck_theme_v1');
+      document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+      var fontMode = localStorage.getItem('warmcheck_font_size_mode_v1');
+      if (fontMode === 'xlarge') {
+        document.documentElement.classList.add('xl-text');
+      } else if (
+        fontMode === 'large' ||
+        localStorage.getItem('warmcheck_larger_text_v1') === 'true'
+      ) {
+        document.documentElement.classList.add('larger-text');
       }
-    </script>
-  </head>
-  <body class="bg-canvas text-ink antialiased">
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+      if (localStorage.getItem('warmcheck_high_contrast_v1') === 'true') {
+        document.documentElement.setAttribute('data-contrast', 'high');
+      }
+    } catch (e) {
+      document.documentElement.setAttribute('data-theme', 'light');
+    }
+  </script>
+</head>
+
+<body class="bg-canvas text-ink antialiased">
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
 </html>
